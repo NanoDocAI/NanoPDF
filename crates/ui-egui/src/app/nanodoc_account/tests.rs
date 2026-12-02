@@ -1,0 +1,488 @@
+use super::*;
+use nanopdf_platform::credentials::CredentialStore;
+use std::sync::Mutex;
+
+#[derive(Clone, Default)]
+struct MemoryCredentialStore {
+    secret: Arc<Mutex<Option<Vec<u8>>>>,
+    fail_save: bool,
+    fail_delete: bool,
+}
+
+impl MemoryCredentialStore {
+    fn with_account(account: NanoDocSavedAccount) -> Self {
+        Self { secret: Arc::new(Mutex::new(Some(account.to_bytes().unwrap()))), ..Default::default() }
+    }
+
+    fn saved_account(&self) -> Option<NanoDocSavedAccount> {
+        self.secret.lock().unwrap().as_deref().and_then(|bytes| NanoDocSavedAccount::from_bytes(bytes).ok())
+    }
+}
+
+impl CredentialStore for MemoryCredentialStore {
+    fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.secret.lock().unwrap().clone())
+    }
+
+    fn save(&self, secret: &[u8]) -> Result<(), String> {
+        if self.fail_save {
+            return Err("synthetic credential store failure".into());
+        }
+        *self.secret.lock().unwrap() = Some(secret.to_vec());
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        if self.fail_delete {
+            return Err("synthetic credential deletion failure".into());
+        }
+        *self.secret.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+fn saved_account(enabled: bool) -> NanoDocSavedAccount {
+    NanoDocSavedAccount {
+        cache_scope: String::new(),
+        refresh_token: "ort_remembered-ui-test".into(),
+        base_url: "https://example.test/nanodoc".into(),
+        display_name: "Synthetic account".into(),
+        enabled,
+    }
+}
+
+fn test_app() -> NanoPdfApp {
+    let mut app = NanoPdfApp::new();
+    app.set_nanodoc_login_config(
+        NanoDocLoginConfig::new(
+            nanodoc_client::IpRegionClient::new().unwrap(),
+            "https://example.test/nanodoc".into(),
+            "https://international.example.test/nanodoc".into(),
+        )
+        .unwrap(),
+    );
+    app
+}
+
+#[test]
+fn cancelling_login_drops_old_events_and_never_enables_late_results() {
+    let mut app = test_app();
+    let (sender, receiver) = mpsc::channel();
+    app.nanodoc_account_ui.open = true;
+    app.nanodoc_account_ui.receiver = Some(receiver);
+    let cancelled = app.nanodoc_account_ui.cancel.clone();
+    app.set_option("nanodoc", "cancel").unwrap();
+    assert!(cancelled.load(Ordering::Relaxed));
+    assert!(sender.send(LoginEvent::Error("old attempt".into())).is_err());
+    app.poll_nanodoc_login(&egui::Context::default());
+    assert!(!app.nanodoc_login_open());
+    assert!(!app.nanodoc_account_ui.signed_in());
+    assert!(!app.nanodoc_settings.is_enabled());
+    assert!(app.set_option("nanodoc", "on").is_err());
+}
+
+#[test]
+fn desktop_starts_with_the_configured_gateway_and_no_access_token() {
+    let app = NanoPdfApp::new();
+    assert_eq!(app.nanodoc_settings.base_url, nanodoc_client::NanoDocSettings::DEFAULT_BASE_URL);
+    assert!(!app.nanodoc_settings.is_enabled());
+    assert!(!app.nanodoc_account_ui.signed_in());
+}
+
+#[test]
+fn disabling_nanodoc_cancels_login_and_restores_native_layers() {
+    let mut app = test_app();
+    app.set_nanodoc_settings(nanodoc_client::NanoDocSettings {
+        base_url: "https://example.test/nanodoc".into(),
+        access_token: "oat_ui-synthetic".into(),
+    });
+    app.nanodoc_account_ui.open = true;
+    app.set_option("nanodoc", "off").unwrap();
+    assert!(!app.nanodoc_settings.is_enabled());
+    assert!(!app.nanodoc_login_open());
+    assert!(app.pending_nanodoc.is_empty());
+    assert!(!app.persist().contains("oat_ui-synthetic"));
+}
+
+#[test]
+fn successful_login_is_saved_and_a_restart_restores_it_without_a_scan() {
+    let store = MemoryCredentialStore::default();
+    let mut app = test_app();
+    app.restore_nanodoc_account(Arc::new(store.clone())).unwrap();
+    let account = NanoDocAccountSession::from_saved(saved_account(true)).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    app.nanodoc_account_ui.open = true;
+    app.nanodoc_account_ui.receiver = Some(receiver);
+    sender.send(LoginEvent::SignedIn(Box::new(account))).unwrap();
+    app.poll_nanodoc_login(&egui::Context::default());
+
+    assert!(app.nanodoc_account_ui.signed_in());
+    assert_eq!(app.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Enabled);
+    assert!(store.saved_account().is_some_and(|saved| saved.enabled));
+    assert!(!app.persist().contains("ort_remembered-ui-test"));
+
+    let mut restarted = test_app();
+    restarted.restore_nanodoc_account(Arc::new(store)).unwrap();
+    assert!(restarted.nanodoc_account_ui.signed_in());
+    assert_eq!(restarted.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Enabled);
+}
+
+#[test]
+fn google_completion_restores_window_and_focus_but_restoration_and_cancelled_results_do_not() {
+    let saved = || {
+        let mut saved = saved_account(true);
+        saved.refresh_token = "ort_focus".into();
+        saved
+    };
+    let ctx = egui::Context::default();
+    let mut app = test_app();
+    let (sender, receiver) = mpsc::channel();
+    app.nanodoc_account_ui.open = true;
+    app.nanodoc_account_ui.receiver = Some(receiver);
+    sender.send(LoginEvent::SignedIn(Box::new(NanoDocAccountSession::from_saved(saved()).unwrap()))).unwrap();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| app.poll_nanodoc_login(ui.ctx()));
+    output.textures_delta.clear();
+    let commands: Vec<_> = output.viewport_output.values().flat_map(|viewport| viewport.commands.clone()).collect();
+    assert!(commands.contains(&egui::ViewportCommand::Minimized(false)));
+    assert!(commands.contains(&egui::ViewportCommand::Focus));
+    assert!(app.nanodoc_account_ui.signed_in());
+    assert!(!app.nanodoc_account_ui.open);
+
+    for restore in [true, false] {
+        let mut app = test_app();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if restore {
+                app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved()))).unwrap();
+            } else {
+                let (sender, receiver) = mpsc::channel();
+                app.nanodoc_account_ui.open = true;
+                app.nanodoc_account_ui.receiver = Some(receiver);
+                sender.send(LoginEvent::SignedIn(Box::new(NanoDocAccountSession::from_saved(saved()).unwrap()))).unwrap();
+                app.nanodoc_account_ui.cancel_login();
+            }
+            app.poll_nanodoc_login(ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert!(!output.viewport_output.values().any(|viewport| viewport.commands.contains(&egui::ViewportCommand::Focus)));
+    }
+}
+
+#[test]
+fn remembered_account_respects_the_saved_on_off_choice() {
+    let store = MemoryCredentialStore::with_account(saved_account(false));
+    let mut app = test_app();
+    app.restore_nanodoc_account(Arc::new(store.clone())).unwrap();
+    assert!(app.nanodoc_account_ui.signed_in());
+    assert_eq!(app.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Disabled);
+
+    app.set_option("nanodoc", "on").unwrap();
+    assert_eq!(app.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Enabled);
+    assert!(store.saved_account().is_some_and(|saved| saved.enabled));
+
+    app.set_option("nanodoc", "off").unwrap();
+    assert_eq!(app.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Disabled);
+    assert!(store.saved_account().is_some_and(|saved| !saved.enabled));
+}
+
+#[test]
+fn signing_out_removes_the_saved_account_but_a_store_failure_keeps_this_session_usable() {
+    let store = MemoryCredentialStore::with_account(saved_account(true));
+    let mut app = test_app();
+    app.restore_nanodoc_account(Arc::new(store.clone())).unwrap();
+    app.set_option("nanodoc", "logout").unwrap();
+    assert!(!app.nanodoc_account_ui.signed_in());
+    assert!(store.saved_account().is_none());
+    assert!(app.set_option("nanodoc", "on").is_err());
+
+    let failing = MemoryCredentialStore { fail_save: true, ..Default::default() };
+    let account = NanoDocAccountSession::from_saved(saved_account(true)).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let mut app = test_app();
+    app.restore_nanodoc_account(Arc::new(failing.clone())).unwrap();
+    app.nanodoc_account_ui.open = true;
+    app.nanodoc_account_ui.receiver = Some(receiver);
+    sender.send(LoginEvent::SignedIn(Box::new(account))).unwrap();
+    app.poll_nanodoc_login(&egui::Context::default());
+    assert!(app.nanodoc_account_ui.signed_in());
+    assert_eq!(app.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Enabled);
+    assert!(failing.saved_account().is_none());
+}
+
+#[test]
+fn restoring_an_account_discards_pending_events_and_keeps_its_saved_site() {
+    let store = MemoryCredentialStore::with_account(saved_account(false));
+    let mut app = test_app();
+    // Match the disabled saved settings: restoration must cancel even when the
+    // general settings setter would see no change and return early.
+    app.set_nanodoc_settings(nanodoc_client::NanoDocSettings { base_url: "https://example.test/nanodoc".into(), access_token: String::new() });
+    let (sender, receiver) = mpsc::channel();
+    app.nanodoc_account_ui.open = true;
+    app.nanodoc_account_ui.receiver = Some(receiver);
+    let cancelled = app.nanodoc_account_ui.cancel.clone();
+    let mut other = saved_account(true);
+    other.base_url = "https://other.example.test/nanodoc".into();
+    sender.send(LoginEvent::SignedIn(Box::new(NanoDocAccountSession::from_saved(other).unwrap()))).unwrap();
+    app.restore_nanodoc_account(Arc::new(store.clone())).unwrap();
+    assert!(cancelled.load(Ordering::Relaxed));
+    assert!(sender.send(LoginEvent::Error("late result".into())).is_err());
+    app.poll_nanodoc_login(&egui::Context::default());
+    let generation = app.nanodoc_account_ui.generation;
+    app.start_nanodoc_login();
+    assert_eq!(app.nanodoc_account_ui.generation, generation, "signed-in attempts never start discovery");
+    assert!(!app.nanodoc_account_ui.open);
+    assert_eq!(app.nanodoc_settings.base_url, "https://example.test/nanodoc");
+    assert_eq!(app.nanodoc_enhancement_mode(), nanodoc_client::EnhancementMode::Disabled);
+    assert_eq!(store.saved_account().unwrap().refresh_token, "ort_remembered-ui-test");
+}
+
+#[test]
+fn obsolete_deployment_is_disabled_even_if_credential_deletion_fails() {
+    for enabled in [false, true] {
+        for fail_delete in [false, true] {
+            let mut saved = saved_account(enabled);
+            saved.base_url = "https://previous.example.test/nanodoc".into();
+            let account = NanoDocAccountSession::from_saved(saved).unwrap();
+            let store = MemoryCredentialStore { fail_delete, ..MemoryCredentialStore::with_account(account.saved_account().unwrap()) };
+            let mut app = test_app();
+            // Also cover replacing an already enabled session and discarding pending login events.
+            app.set_nanodoc_settings(account.settings());
+            app.nanodoc_account_ui.account = Some(account);
+            let (sender, receiver) = mpsc::channel();
+            app.nanodoc_account_ui.receiver = Some(receiver);
+            app.nanodoc_account_ui.open = true;
+            let error = app.restore_nanodoc_account(Arc::new(store.clone())).unwrap_err();
+            assert!(error.contains("service has changed"));
+            assert!(!error.contains("ort_remembered-ui-test"));
+            assert!(!app.nanodoc_account_ui.signed_in());
+            assert!(!app.nanodoc_login_open());
+            assert!(!app.nanodoc_settings.is_enabled());
+            assert!(app.nanodoc_account_ui.account.is_none());
+            assert!(app.set_option("nanodoc", "on").is_err());
+            assert!(sender.send(LoginEvent::Error("late result".into())).is_err());
+            assert_eq!(store.saved_account().is_some(), fail_delete);
+            let mut restarted = test_app();
+            assert_eq!(restarted.restore_nanodoc_account(Arc::new(store)).is_err(), fail_delete);
+            assert!(!restarted.nanodoc_account_ui.signed_in());
+        }
+    }
+}
+
+#[test]
+fn either_current_site_restores_without_region_discovery_and_preserves_toggle() {
+    for base in [nanodoc_client::DOMESTIC_BASE_URL.trim_end_matches('/'), nanodoc_client::INTERNATIONAL_BASE_URL] {
+        for enabled in [false, true] {
+            let mut saved = saved_account(enabled);
+            saved.base_url = format!("{base}/");
+            let store = MemoryCredentialStore::with_account(saved);
+            let mut app = NanoPdfApp::new();
+            app.restore_nanodoc_account(Arc::new(store.clone())).unwrap();
+            assert!(app.nanodoc_account_ui.signed_in());
+            assert_eq!(app.nanodoc_settings.is_enabled(), enabled);
+            assert_eq!(store.saved_account().unwrap().enabled, enabled);
+        }
+    }
+}
+
+#[test]
+fn invalid_saved_account_is_rejected_without_changing_storage_or_disclosing_credentials() {
+    let invalid = br#"{"base_url":"https://example.test/nanodoc","refresh_token":"ort_secret","api_key":"unsupported-secret","display_name":"Tester","enabled":false}"#;
+    let store = MemoryCredentialStore { secret: Arc::new(Mutex::new(Some(invalid.to_vec()))), ..Default::default() };
+    let mut app = test_app();
+    let error = app.restore_nanodoc_account(Arc::new(store.clone())).unwrap_err();
+    assert_eq!(error, "the saved NanoDoc sign-in is invalid");
+    assert!(!error.contains("unsupported-secret"));
+    assert!(!error.contains("ort_secret"));
+    assert!(!app.nanodoc_account_ui.signed_in());
+    assert!(!app.nanodoc_settings.is_enabled());
+    assert!(app.pending_nanodoc.is_empty());
+    assert_eq!(store.load().unwrap().as_deref(), Some(invalid.as_slice()));
+    let mut saved = saved_account(true);
+    saved.refresh_token = "ort_secret".into();
+    assert!(!format!("{saved:?}").contains("ort_secret"));
+    let restored = NanoDocAccountSession::from_saved(saved).unwrap();
+    assert!(restored.signed_in());
+    assert_eq!(restored.saved_account().unwrap().refresh_token, "ort_secret");
+}
+
+#[test]
+fn deployment_change_notifications_follow_the_saved_ui_language_before_the_first_frame() {
+    let previous = crate::i18n::current();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    for (code, cleared, failed) in [
+        (
+            "en",
+            "the NanoDoc service has changed; the previous saved sign-in was cleared",
+            "the NanoDoc service has changed, but the previous saved sign-in could not be removed",
+        ),
+        ("zh-hans", "NanoDoc 服务环境已变更，原登录状态已清除", "NanoDoc 服务环境已变更，但无法清除原来保存的登录信息"),
+        ("zh-hant", "NanoDoc 服務環境已變更，原登入狀態已清除", "NanoDoc 服務環境已變更，但無法清除原來儲存的登入資訊"),
+    ] {
+        for fail_delete in [false, true] {
+            let mut saved = saved_account(true);
+            saved.base_url = "https://previous.example.test/nanodoc".into();
+            let store = MemoryCredentialStore { fail_delete, ..MemoryCredentialStore::with_account(saved) };
+            let mut app = test_app();
+            app.set_option("language", code).unwrap();
+            let error = app.restore_nanodoc_account(Arc::new(store)).unwrap_err();
+            assert_eq!(error, if fail_delete { failed } else { cleared });
+            let template = "Couldn't restore the saved NanoDoc sign-in: {e}. Sign in again to continue.";
+            let message = crate::i18n::fmt(crate::i18n::tr(crate::i18n::Lang::from_pref(&app.language), template), &[("e", &error)]);
+            if code == "en" {
+                assert_eq!(message, format!("Couldn't restore the saved NanoDoc sign-in: {error}. Sign in again to continue."));
+            } else {
+                assert!(!message.contains("Couldn't") && !message.contains("Sign in again"));
+                assert!(message.contains(if code == "zh-hans" { "请重新登录后继续。" } else { "請重新登入後繼續。" }));
+            }
+        }
+    }
+    crate::i18n::set_current(previous);
+}
+
+#[test]
+fn google_account_status_and_browser_wait_have_chinese_translations() {
+    assert_eq!(crate::i18n::tr(crate::i18n::Lang::from_code("zh-hans").unwrap(), "Signed in with Google"), "已通过 Google 登录");
+    assert_eq!(crate::i18n::tr(crate::i18n::Lang::from_code("zh-hans").unwrap(), "Waiting for browser authorization…"), "正在等待浏览器授权…");
+    assert_eq!(crate::i18n::tr(crate::i18n::Lang::from_code("zh-hant").unwrap(), "Signed in with Google"), "已透過 Google 登入");
+}
+
+#[test]
+fn desktop_refresh_store_preserves_toggle_and_never_overwrites_a_replacement_account() {
+    use nanodoc_client::RefreshTokenStore as _;
+    let mut saved = saved_account(false);
+    saved.refresh_token = "ort-original".into();
+    let store = MemoryCredentialStore::with_account(saved);
+    let adapter = SavedRefreshTokenStore {
+        store: Arc::new(store.clone()),
+        base_url: "https://example.test/nanodoc".into(),
+        expected: std::sync::Mutex::new("ort-original".into()),
+    };
+    adapter.save_refresh_token("ort-rotated").unwrap();
+    let saved = store.saved_account().unwrap();
+    assert_eq!(saved.refresh_token, "ort-rotated");
+    assert!(!saved.enabled);
+    adapter.save_refresh_token("ort-rotated-again").unwrap();
+    let mut replacement = store.saved_account().unwrap();
+    replacement.refresh_token = "ort-new-login".into();
+    store.save(&replacement.to_bytes().unwrap()).unwrap();
+    adapter.save_refresh_token("ort-stale-worker").unwrap();
+    adapter.delete_refresh_token().unwrap();
+    assert_eq!(store.saved_account().unwrap().refresh_token, "ort-new-login");
+}
+
+#[test]
+fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    let bytes = app.session.create_blank(300.0, 400.0, 2).unwrap();
+    app.open_bytes("tooltip.pdf", None, bytes.as_ref().clone()).unwrap();
+    let id = app.views[0].id;
+    let parsed = nanodoc_client::ParseResult {
+        markdown: String::new(),
+        result_json: Some(serde_json::json!({"items":[{
+            "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}],
+            "lines":[{"text":"OCR", "chars":[
+                {"text":"O","box":[10,10,20,20]},
+                {"text":"C","box":[20,10,30,20]},
+                {"text":"R","box":[30,10,40,20]}
+            ]}]
+        }]})),
+    };
+    assert!(app.apply_nanodoc_result(id, &parsed));
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
+    h.run_steps(3);
+    assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc is on. Click to disable enhancement; right-click for account. Native selection remains available.");
+
+    // Reparsing is visible even when the current enhancement remains usable.
+    let (reparse_sender, receiver) = mpsc::channel();
+    let bytes = h.state().session.get(id).unwrap().bytes.clone();
+    h.state_mut().pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: enhancement processing");
+    h.get_by_label("NanoDoc: block copying available");
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc is reparsing. Previous enhancement is still available for this page.");
+    h.state_mut().pending_nanodoc.clear();
+    drop(reparse_sender);
+
+    assert!(h.state_mut().apply_edit(nanopdf_engine::Edit::AddText {
+        page: 0,
+        text: nanopdf_engine::AddedText { text: "Edited text".into(), rect: [40.0, 100.0, 180.0, 125.0], ..Default::default() },
+    }));
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: native text selection");
+    // The overlay itself also exposes the explanation without stealing button clicks.
+    h.get_by_label("NanoDoc: unsaved changes").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc is on, but this document has unsaved changes. Native selection is active. Save the file, then right-click and choose Reparse current file.");
+    if let Some(path) = std::env::var_os("NANOPDF_NATIVE_TOOLTIP_QA_IMAGE") {
+        h.render().unwrap().save(path).unwrap();
+    }
+    // A saved revision is no longer blocked by unsaved changes, but still needs a new result.
+    let bytes = h.state_mut().session.save_bytes(id).unwrap();
+    h.state_mut().session.mark_saved(id, bytes.clone(), None).unwrap();
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: enhancement unavailable");
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label(
+        "NanoDoc is on, but this page has no usable enhancement. Native selection is active. Right-click and choose Reparse current file.",
+    );
+
+    let (sender, receiver) = mpsc::channel();
+    h.state_mut().pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: enhancement processing");
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc is on. Element blocks are processing. Native selection remains available.");
+    if let Some(path) = std::env::var_os("NANOPDF_NATIVE_TOOLTIP_QA_IMAGE") {
+        h.render().unwrap().save(std::path::Path::new(&path).with_extension("processing.png")).unwrap();
+    }
+    sender.send(Ok(parsed.into())).unwrap();
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: block copying available");
+    assert!(h.query_by_label("NanoDoc: enhancement processing").is_none());
+    assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc is on. Click to disable enhancement; right-click for account. Native selection remains available.");
+
+    h.state_mut().views[0].go_to_page(1);
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: native text selection");
+    h.get_by_label("NanoDoc: enhancement unavailable");
+    if let Some(path) = std::env::var_os("NANOPDF_NATIVE_TOOLTIP_QA_IMAGE") {
+        h.render().unwrap().save(std::path::Path::new(&path).with_extension("unavailable.png")).unwrap();
+    }
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label(
+        "NanoDoc is on, but this page has no usable enhancement. Native selection is active. Right-click and choose Reparse current file.",
+    );
+    h.state_mut().set_option("nanodoc", "off").unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("NanoDoc: enhancement off").is_none());
+    assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc is off. Click to enable enhancement; right-click for account.");
+    h.get_by_label("NanoDoc page enhancement").click();
+    h.run_steps(3);
+    assert!(h.state().nanodoc_settings.is_enabled());
+    h.get_by_label("NanoDoc: enhancement unavailable");
+    h.state_mut().sign_out_nanodoc();
+    h.run_steps(3);
+    assert!(h.query_by_label("NanoDoc: sign-in required").is_none());
+    assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("NanoDoc: sign in for block copying");
+}

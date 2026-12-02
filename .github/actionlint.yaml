@@ -1,0 +1,6 @@
+# Custom self-hosted runner labels used by workflows.
+self-hosted-runner:
+  labels:
+    - macos-release
+    - win-x64
+    - x5

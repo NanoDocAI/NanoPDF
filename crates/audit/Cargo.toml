@@ -1,0 +1,20 @@
+[package]
+name = "nanopdf-audit"
+description = "Verification tooling: audit documents for faux redactions (opaque covers over extractable text)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nanopdf-cos = { workspace = true }
+nanopdf-content = { workspace = true }
+nanopdf-edit = { workspace = true }
+nanopdf-model = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]

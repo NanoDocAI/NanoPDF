@@ -1,0 +1,333 @@
+name: Release
+
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Reuse desktop artifacts from a completed Release run (requires version and its existing tag)"
+        type: string
+        default: ""
+      version:
+        description: "Version override for a test run, e.g. 0.2.0-rc.1 (empty: Cargo.toml)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  git-sources:
+    if: ${{ !inputs.source_run_id }}
+    name: Validate Git dependency sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Git dependency sources
+        run: |
+          set -euo pipefail
+          test -f Cargo.lock || { echo "Cargo.lock is missing"; exit 1; }
+          # Source replacement, patches and path overrides in cargo config never show up
+          # in Cargo.lock. Parsed rather than grepped: TOML has many spellings of one key.
+          # Cargo still reads the legacy .cargo/config.
+          python3 - <<'PY'
+          import os, sys, tomllib
+          for path in (".cargo/config", ".cargo/config.toml"):
+              if not os.path.exists(path):
+                  continue
+              config = tomllib.load(open(path, "rb"))
+              replaced = [name for name, source in config.get("source", {}).items()
+                          if isinstance(source, dict) and "replace-with" in source]
+              if replaced or "patch" in config or "paths" in config:
+                  print(f"{path} replaces, patches or overrides a source")
+                  sys.exit(1)
+          PY
+          # Fails when Cargo.lock is out of date with the manifests.
+          cargo metadata --locked --format-version 1 > /dev/null
+          python3 - <<'PY'
+          import sys, tomllib
+          lock = tomllib.load(open("Cargo.lock", "rb"))
+          bad = sorted({p["source"] for p in lock.get("package", [])
+                        if p.get("source", "").startswith("git+")
+                        and not p["source"].startswith("git+https://github.com/storytold/")})
+          if bad:
+              print("Git dependencies outside the NanoPDF allowlist:", *bad, sep="\n")
+              sys.exit(1)
+          PY
+
+  version:
+    timeout-minutes: 10
+    name: version
+    needs: git-sources
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      date: ${{ steps.v.outputs.date }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        name: Resolve version
+        uses: storytold/craft-common-actions/actions/resolve-version@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        with:
+          input-version: ${{ inputs.version }}
+          app-title: NanoPDF
+
+  macos:
+    timeout-minutes: 720
+    name: macOS ${{ matrix.arch }}
+    needs: [version]
+    runs-on: [self-hosted, macOS, x5]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x86_64, target: x86_64-apple-darwin }
+    environment: release
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      RUST_BACKTRACE: 1
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_DATE: ${{ needs.version.outputs.date }}
+      BUILD_SHA: ${{ github.sha }}
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export the app's build variables
+        id: app-env
+        # <PREFIX>_VERSION, _BUILD_DATE and _BUILD_SHA, with the prefix the app's packaging/env.sh
+        # reads, so this workflow lists no apps and a new app needs no change here.
+        uses: storytold/craft-common-actions/actions/export-app-build-env@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        with:
+          app-name: nanopdf
+          version: ${{ needs.version.outputs.version }}
+          date: ${{ needs.version.outputs.date }}
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        with:
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@644a5d76b9a5e8589a60339a6e9ca8172f523887
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-macos-${{ matrix.arch }}
+      - name: Apply version override
+        if: inputs.version != ''
+        run: cargo xtask version set "$VERSION"
+      - name: Build, sign, notarize
+        env:
+          MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+          MAC_KEYCHAIN_PASSWORD: ${{ secrets.MAC_KEYCHAIN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: |
+          if [[ -z "$MACOS_SIGN_IDENTITY" || "$MACOS_SIGN_IDENTITY" == "-" ]]; then
+            echo "::error::Set MACOS_SIGN_IDENTITY to a Developer ID Application identity"
+            exit 1
+          fi
+          : "${APPLE_ID:?Set APPLE_ID}"
+          : "${APPLE_PASSWORD:?Set APPLE_PASSWORD}"
+          : "${APPLE_TEAM_ID:?Set APPLE_TEAM_ID}"
+          if [[ -n "$MAC_KEYCHAIN_PASSWORD" ]]; then
+            security unlock-keychain -p "$MAC_KEYCHAIN_PASSWORD" "$HOME/Library/Keychains/login.keychain-db"
+          fi
+          packaging/macos/package.sh --arch "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  windows:
+    timeout-minutes: 720
+    name: Windows ${{ matrix.arch }}
+    needs: [version]
+    runs-on: [self-hosted, Windows, X64, win-x64]
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      RUST_BACKTRACE: 1
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_DATE: ${{ needs.version.outputs.date }}
+      BUILD_SHA: ${{ github.sha }}
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export the app's build variables
+        id: app-env
+        # <PREFIX>_VERSION, _BUILD_DATE and _BUILD_SHA, with the prefix the app's packaging/env.sh
+        # reads, so this workflow lists no apps and a new app needs no change here.
+        uses: storytold/craft-common-actions/actions/export-app-build-env@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        with:
+          app-name: nanopdf
+          version: ${{ needs.version.outputs.version }}
+          date: ${{ needs.version.outputs.date }}
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        with:
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@644a5d76b9a5e8589a60339a6e9ca8172f523887
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-windows-${{ matrix.arch }}
+      - name: Apply version override
+        if: inputs.version != ''
+        shell: bash
+        run: cargo xtask version set "$VERSION"
+      - name: Build, sign, package
+        shell: pwsh
+        env:
+          WINDOWS_CERT_SHA1: ${{ vars.WINDOWS_CERT_SHA1 }}
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: |
+          Get-Command wix -ErrorAction Stop
+          if ($env:WINDOWS_CERT_SHA1 -notmatch '^[0-9a-fA-F]{40}$') {
+            throw 'Set WINDOWS_CERT_SHA1 to the signing certificate thumbprint'
+          }
+          $cert = Get-Item "Cert:/CurrentUser/My/$env:WINDOWS_CERT_SHA1" -ErrorAction Stop
+          if (-not $cert.HasPrivateKey) { throw 'The signing certificate requires its private key' }
+          ./packaging/windows/package.ps1 -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  release:
+    timeout-minutes: 10
+    name: Draft GitHub Release
+    needs: [version, macos, windows]
+    if: >-
+      always() && !cancelled() &&
+      (inputs.source_run_id || (needs.version.result == 'success' &&
+      needs.macos.result == 'success' && needs.windows.result == 'success'))
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.source_run_id || github.run_id }}
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+      TAG: v${{ needs.version.outputs.version || inputs.version }}
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+      - name: Verify build and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          build_sha=$GITHUB_SHA
+          if [[ -n "$SOURCE_RUN_ID" ]]; then
+            run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+            jq -e --arg repo "$GH_REPO" '
+              .path == ".github/workflows/release.yml" and
+              .head_repository.full_name == $repo and
+              (.event == "workflow_dispatch" or .event == "push") and .status == "completed"
+            ' <<< "$run" > /dev/null
+            build_sha=$(jq -r .head_sha <<< "$run")
+          else
+            # Create a lightweight tag for a new release. Reuse it on retries.
+            refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+            if ! jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+              gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$build_sha" >/dev/null
+            fi
+          fi
+          tag_sha=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)
+          if [[ "$tag_sha" != "$build_sha" ]]; then
+            echo "::error::Tag $TAG points to $tag_sha but run $RUN_ID built $build_sha"
+            exit 1
+          fi
+
+      - name: Collect packages and compute checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir upload
+          for platform in macos-aarch64 macos-x86_64 windows-x64 windows-arm64; do
+            dir="artifacts/$platform"
+            gh run download "$RUN_ID" -R "$GH_REPO" --name "release-$platform" --dir "$dir"
+            mapfile -d '' files < <(find "$dir" -type f -print0)
+            if (( ${#files[@]} == 0 )); then
+              echo "::error::Empty artifact for $platform"
+              exit 1
+            fi
+            for file in "${files[@]}"; do
+              name=${file##*/}
+              if [[ -e "upload/$name" || "$name" == SHA256SUMS.txt ]]; then
+                echo "::error::Duplicate or reserved release asset name: $name"
+                exit 1
+              fi
+              mv -- "$file" "upload/$name"
+            done
+          done
+          cd upload
+          sha256sum -- * > SHA256SUMS.txt
+
+      - name: Upload to draft release
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -sc --arg tag "$TAG" 'add | map(select(.tag_name == $tag)) | first')
+          if [[ "$release" == null ]]; then
+            flags=(--draft --verify-tag --generate-notes)
+            if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$TAG" -R "$GH_REPO" --title "NanoPDF $TAG" "${flags[@]}"
+          elif [[ "$(jq -r .draft <<< "$release")" != true ]]; then
+            echo "::error::Release $TAG is already published"
+            exit 1
+          fi
+          gh release upload "$TAG" -R "$GH_REPO" --clobber -- upload/*

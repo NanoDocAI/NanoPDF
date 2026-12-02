@@ -1,0 +1,44 @@
+[package]
+name = "nanopdf-cli"
+description = "NanoPDF command-line tool: inspect, render and robustness-check PDFs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[[bin]]
+name = "nanopdf-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+nanopdf-render = { workspace = true }
+serde_json = { workspace = true }
+nanopdf-engine = { workspace = true }
+nanopdf-audit = { workspace = true }
+nanopdf-cos = { workspace = true }
+nanopdf-preflight = { workspace = true }
+nanopdf-automation = { workspace = true }
+nanopdf-platform = { workspace = true }
+base64 = "0.23"
+
+[dev-dependencies]
+# Decodes `render` output in tests/it/owner_password.rs; already a dependency of the engine.
+png = "0.18"
+
+[target.'cfg(unix)'.dependencies]
+# `geteuid` for `ui`'s control-file owner check: safe, so no `unsafe` libc call here.
+# Already in Cargo.lock through the GUI crates.
+rustix = { version = "1", features = ["process"] }
+
+[build-dependencies]
+# VERSIONINFO for nanopdf-cli.exe; build.rs only uses it when targeting Windows.
+winresource = "0.1"
+
+[features]
+default = ["mcp"]
+# The opt-in MCP server (`nanopdf-cli mcp`). Build with --no-default-features to leave it out.
+mcp = ["nanopdf-automation/mcp"]

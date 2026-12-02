@@ -1,0 +1,11 @@
+[package]
+name = "nanopdf-geom"
+description = "Geometry primitives for NanoPDF (points, rects, page transforms)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

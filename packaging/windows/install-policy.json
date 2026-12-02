@@ -1,0 +1,329 @@
+{
+  "id": "nanopdf",
+  "name": "NanoPDF",
+  "upgradeCode": "87752F3F-B7F9-530D-BEC9-FAD193589334",
+  "sources": [
+    "nanopdf.wxs",
+    "installer-ui.wxs"
+  ],
+  "icon": "assets/app-icon/nanopdf.ico",
+  "localization": [],
+  "extensions": [],
+  "payloads": [
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "LICENSE-document.txt",
+    "NOTICE",
+    "nanopdf-cli.exe",
+    "nanopdf.exe"
+  ],
+  "registry": [
+    [
+      "-1",
+      "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\nanopdf.exe",
+      "",
+      "[#NanoPdfExe]"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\NanoPDF.Document",
+      "",
+      "PDF Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\NanoPDF.Document\\DefaultIcon",
+      "",
+      "\"[#NanoPdfExe]\",-2"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\NanoPDF.Document\\shell\\open\\command",
+      "",
+      "\"[#NanoPdfExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\NanoPDF.Document",
+      "TypeOverlay",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.pdf\\OpenWithProgids",
+      "NanoPDF.Document",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\nanopdf.exe",
+      "FriendlyAppName",
+      "NanoPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\nanopdf.exe\\DefaultIcon",
+      "",
+      "\"[#NanoPdfExe]\",-2"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\nanopdf.exe\\SupportedTypes",
+      ".pdf",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\nanopdf.exe\\shell\\open\\command",
+      "",
+      "\"[#NanoPdfExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\NanoPDF\\Capabilities",
+      "ApplicationName",
+      "NanoPDF"
+    ],
+    [
+      "-1",
+      "Software\\NanoPDF\\Capabilities",
+      "ApplicationDescription",
+      "Open-source PDF workbench"
+    ],
+    [
+      "-1",
+      "Software\\NanoPDF\\Capabilities",
+      "ApplicationIcon",
+      "[#NanoPdfExe],0"
+    ],
+    [
+      "-1",
+      "Software\\NanoPDF\\Capabilities\\FileAssociations",
+      ".pdf",
+      "NanoPDF.Document"
+    ],
+    [
+      "-1",
+      "Software\\RegisteredApplications",
+      "NanoPDF",
+      "Software\\NanoPDF\\Capabilities"
+    ],
+    [
+      "-1",
+      "Software\\NanoPDF\\Shortcuts",
+      "StartMenu",
+      "#1"
+    ],
+    [
+      "-1",
+      "Software\\NanoPDF\\Shortcuts",
+      "Desktop",
+      "#1"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\NanoPDF.Edit",
+      "",
+      "Edit with NanoPDF"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\NanoPDF.Edit",
+      "Icon",
+      "\"[#NanoPdfExe]\",0"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\NanoPDF.Edit",
+      "MultiSelectModel",
+      "Document"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\NanoPDF.Edit\\command",
+      "",
+      "\"[#NanoPdfExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.png\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.png\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.png\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpg\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpeg\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tif\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.tiff\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.gif\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.bmp\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jp2\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.j2k\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\NanoPDF.CreatePdf",
+      "",
+      "Create PDF with NanoPDF\u2026"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\NanoPDF.CreatePdf",
+      "MultiSelectModel",
+      "Single"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\SystemFileAssociations\\.jpx\\shell\\NanoPDF.CreatePdf\\command",
+      "",
+      "\"[#NanoPdfExe]\" --create-images \"%1\""
+    ]
+  ],
+  "mode": "dualScope"
+}

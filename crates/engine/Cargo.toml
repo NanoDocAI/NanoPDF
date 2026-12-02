@@ -1,0 +1,75 @@
+[package]
+name = "nanopdf-engine"
+description = "NanoPDF engine façade: session, documents, command/tool catalogue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nanodoc-client = { workspace = true }
+craft-docpath = { workspace = true }
+nanopdf-measure = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+nanopdf-render = { workspace = true }
+nanopdf-cos = { workspace = true }
+nanopdf-organize = { workspace = true }
+nanopdf-annot = { workspace = true }
+nanopdf-forms = { workspace = true }
+nanopdf-xfa = { workspace = true }
+nanopdf-edit = { workspace = true }
+nanopdf-content = { workspace = true }
+nanopdf-audit = { workspace = true }
+nanopdf-redact = { workspace = true }
+nanopdf-print = { workspace = true }
+nanopdf-xfdf = { workspace = true }
+nanopdf-sign = { workspace = true }
+nanopdf-optimize = { workspace = true }
+nanopdf-a11y = { workspace = true }
+nanopdf-ocr = { workspace = true }
+nanopdf-js = { workspace = true }
+nanopdf-compare = { workspace = true }
+nanopdf-preflight = { workspace = true }
+nanopdf-export = { workspace = true }
+nanopdf-fonts = { workspace = true }
+nanopdf-create = { workspace = true }
+nanopdf-model = { workspace = true }
+nanopdf-geom = { workspace = true }
+thiserror = { workspace = true }
+png = "0.18"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Already in the graph (through image and nanopdf-create): image's TiffEncoder can't set the
+# resolution or the compression of an exported page.
+tiff = "0.11"
+# Already in the graph (url and idna through webbrowser, icu_properties through boa): they show
+# the host of a document's link the way the browser reads it (links::display_host).
+url = "2.5"
+idna = "1.1"
+icu_properties = "2.3"
+unicode-segmentation = "1.13"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Already in the graph through lopdf; used only for the local UTC offset ("today"). The workspace
+# entry is std-only; this target adds `clock` for `chrono::Local::now`.
+chrono = { workspace = true, features = ["clock"] }
+getrandom = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+nanopdf-testkit = { workspace = true }
+# JBIG2 fixtures (`encode_jbig2_generic`).
+nanopdf-filters = { workspace = true }
+
+[features]
+# Local acceptance and manual timing probes; no product behavior changes.
+manual-tests = []
+
+[[test]]
+name = "local_acceptance"
+path = "tests/local_acceptance/main.rs"
+required-features = ["manual-tests"]

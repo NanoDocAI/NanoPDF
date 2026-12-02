@@ -1,0 +1,17 @@
+*~
+plan/
+/target
+/dist
+/corpus
+/log
+.DS_Store
+.idea/
+/fuzz-out
+/assets/models
+# A craft-fonts checkout used as the optional CRAFT_FONTS_DIR build input (CI and releases put it here).
+/craft-fonts
+.claude/
+# Local launch credentials/configuration; applications do not load these files automatically.
+.env
+.env.*
+!.env.example

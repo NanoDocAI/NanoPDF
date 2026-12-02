@@ -1,0 +1,5 @@
+[alias]
+xtask = "run -p xtask --"
+
+# Set CARGO_HTTP_PROXY locally when a development network needs a proxy.
+# Keep machine-specific proxy addresses out of the shared configuration.

@@ -1,0 +1,29 @@
+[package]
+name = "nanopdf-redact"
+description = "Redaction (architecture §11.2): marks, apply (glyphs, images, vectors, XObjects, annotations, fields), verification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nanopdf-cos = { workspace = true }
+nanopdf-content = { workspace = true }
+nanopdf-fonts = { workspace = true }
+nanopdf-model = { workspace = true }
+nanopdf-forms = { workspace = true }
+nanopdf-edit = { workspace = true }
+nanopdf-annot = { workspace = true }
+nanopdf-xfa = { workspace = true }
+# CCITT Group 4 and JBIG2 encoding for cleared one-bit images.
+nanopdf-filters = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+nanopdf-testkit = { workspace = true }
+
+[features]
+# Local acceptance and manual timing probes; no product behavior changes.
+manual-tests = []
