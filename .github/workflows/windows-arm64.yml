@@ -29,7 +29,7 @@ jobs:
   windows-arm64:
     # Temporary pin before craft-common-actions #206: its StepSecurity-maintained
     # toolchain/cache actions require a subscription for private repositories.
-    uses: storytold/craft-common-actions/.github/workflows/windows-arm64.yml@644a5d76b9a5e8589a60339a6e9ca8172f523887
+    uses: storytold/craft-common-actions/.github/workflows/windows-arm64.yml@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
     with:
       app-name: nanopdf
       app-dir: NanoPDF

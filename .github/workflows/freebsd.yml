@@ -23,6 +23,6 @@ permissions:
 
 jobs:
   freebsd:
-    uses: storytold/craft-common-actions/.github/workflows/freebsd.yml@8389cad8b849ea6bdb5e15fbce16772c3457565a
+    uses: storytold/craft-common-actions/.github/workflows/freebsd.yml@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
     with:
       craft-fonts-ref: b076417b5880bd4154bd22f00695b1d28c6bea83

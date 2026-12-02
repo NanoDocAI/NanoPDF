@@ -31,7 +31,7 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +80,7 @@ jobs:
       prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
       - id: v
         name: Resolve version
-        uses: storytold/craft-common-actions/actions/resolve-version@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/resolve-version@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
         with:
           input-version: ${{ inputs.version }}
           app-title: NanoPDF
@@ -121,17 +121,17 @@ jobs:
         id: app-env
         # <PREFIX>_VERSION, _BUILD_DATE and _BUILD_SHA, with the prefix the app's packaging/env.sh
         # reads, so this workflow lists no apps and a new app needs no change here.
-        uses: storytold/craft-common-actions/actions/export-app-build-env@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/export-app-build-env@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
         with:
           app-name: nanopdf
           version: ${{ needs.version.outputs.version }}
           date: ${{ needs.version.outputs.date }}
       - name: Check out craft-fonts
-        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
         with:
           ref: b076417b5880bd4154bd22f00695b1d28c6bea83
       - name: Check out craft-i18n
-        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -197,17 +197,17 @@ jobs:
         id: app-env
         # <PREFIX>_VERSION, _BUILD_DATE and _BUILD_SHA, with the prefix the app's packaging/env.sh
         # reads, so this workflow lists no apps and a new app needs no change here.
-        uses: storytold/craft-common-actions/actions/export-app-build-env@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/export-app-build-env@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
         with:
           app-name: nanopdf
           version: ${{ needs.version.outputs.version }}
           date: ${{ needs.version.outputs.date }}
       - name: Check out craft-fonts
-        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
         with:
           ref: b076417b5880bd4154bd22f00695b1d28c6bea83
       - name: Check out craft-i18n
-        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@644a5d76b9a5e8589a60339a6e9ca8172f523887
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -260,7 +260,7 @@ jobs:
       TAG: v${{ needs.version.outputs.version || inputs.version }}
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - name: Verify build and tag
