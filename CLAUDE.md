@@ -3,8 +3,8 @@
 NanoPDF is a native Rust PDF application derived from the clean-room PdfCraft workspace. It adds optional NanoDoc-enhanced reading to the native egui desktop. The inherited workspace also includes a WASM frontend and cross-platform packaging; release qualification is tracked in `docs/releasing.md`. Upstream architecture and asset policies remain in force.
 
 ## Start every session here
-1. Read `ROADMAP.md` for current priorities and blockers, and `docs/roadmap.md` for workstreams and delivery gates. At the end of every session update the relevant milestone row and add a line to the ROADMAP.md progress log. If a local `plan/STATUS.md` exists, use it for additional working context.
-   - Follow the current delivery priorities in `ROADMAP.md`. Read `docs/gaps.md` and `docs/target-app-parity.md` for inherited Acrobat-parity context before choosing longer-term work; revalidate their dated claims and estimates against the current checklist. Prefer confirmed gaps over new P2/P3 features, and keep both documents true when things change (`docs/` progress docs carry a status line and a revision history).
+1. Check `parity/acrobat-features.toml` and GitHub Issues for current priorities and feature status. If a local `plan/STATUS.md` exists, use it for additional working context.
+   - Read `docs/gaps.md` and `docs/target-app-parity.md` for inherited Acrobat-parity context before choosing longer-term work; revalidate their dated claims and estimates against the current checklist. Prefer confirmed gaps over new P2/P3 features.
    - "Shipped" in `parity/` means "exists and tested", not "as good as Acrobat". Don't mark a feature shipped on a generic test, and say in its notes what is still missing.
 2. Read `docs/architecture.md`, the README of the crate you're touching and the relevant public guide. Local files under `plan/`, when available, may add context but are not required build or contribution inputs.
 3. Follow the working sequence: orient → plan → implement + test → verify → record → commit. Work within the user's authorized scope; clarify decisions that require missing requirements or authorization.
@@ -56,7 +56,7 @@ NanoPDF is a native Rust PDF application derived from the clean-room PdfCraft wo
 - For UI work, **look at the result**. Either launch `nanopdf --control FILE doc.pdf` and use `nanopdf-cli ui --control FILE screenshot --out x.png` (plus `inspect`, `click`, `key`, `type`, `command`, `set`), or take a headless shot with `cargo run -p nanopdf-ui-egui --example shot`. Check the documented behavior in `docs/ui-parity.md` and the relevant user guide. Control-channel tests use kittest (`crates/ui-egui/tests/it/control.rs`).
 - Parallel agents: use a separate `CARGO_TARGET_DIR` per agent and separate git worktrees.
 
-## Current bootstrap debt (tracked in ROADMAP.md)
+## Current bootstrap debt
 - `nanopdf-render` rasterizes through `hayro`. Inspection uses the lazy `cos` reader with a read-only `lopdf` adapter and retains `lopdf` loading for compatibility repairs. The `model` crate exists; replacing the renderer and adapter with the model/DisplayList design remains M1–M2 work (ADR-0004).
 
 ## CI workflows

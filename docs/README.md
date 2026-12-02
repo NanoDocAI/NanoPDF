@@ -1,6 +1,6 @@
 # NanoPDF documentation
 
-Start with the [README](../README.md)
+Start with the [README](../README.md) ([简体中文](../README.zh-CN.md))
 for a product overview, inherited PDF workflows and NanoPDF additions.
 The guides below separate everyday use from implementation and release evidence.
 
@@ -39,12 +39,10 @@ Asset provenance is recorded in [ATTRIBUTION.toml](../ATTRIBUTION.toml);
 [ATTRIBUTION.md](../ATTRIBUTION.md) is generated. Each library's README, where
 present, describes its API and tests.
 
-## Status and planning
+## Status and reference
 
 | Reference | How to read it |
 | --- | --- |
-| [Roadmap](../ROADMAP.md) | Delivered capabilities, current engineering work, future directions and validation limits. |
-| [Milestones and delivery gates](roadmap.md) | NanoPDF/native PDF workstreams, technical scope, evidence and acceptance requirements. |
 | [Feature checklist](../parity/acrobat-features.toml) | Per-feature status and cited tests; reproduce with `cargo xtask parity --json`. |
 
 The inherited assessments below compare PDF workflows with public specifications

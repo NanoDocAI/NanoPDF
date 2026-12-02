@@ -3,9 +3,8 @@
 > **Last reviewed:** 2026-11-27 · **Last updated:** 2026-11-27
 
 NanoPDF inherits the PdfCraft workspace and adds optional NanoDoc-enhanced reading.
-This page describes the implemented structure; the [roadmap](roadmap.md) tracks
-planned work. Crate READMEs and linked source files provide implementation detail
-without requiring local planning files.
+This page describes the implemented structure. Crate READMEs and linked source files
+provide implementation detail without requiring local planning files.
 
 ## Shape
 
@@ -73,7 +72,7 @@ The PDF object graph *is* the model (`crates/engine/README.md` §The editing mod
   running-matter recognition remain heuristic.
 - The planned renderer replacement uses the `model` crate, a font engine and
   DisplayList devices; only the first pieces of `model` exist. See
-  [milestone M2](roadmap.md#milestones) and the dated [gap assessment](gaps.md).
+  the dated [gap assessment](gaps.md).
 
 ## NanoDoc-enhanced reading
 
