@@ -15,6 +15,18 @@ distribution, rebuild and validate signing,
 package installation, real-provider sign-in and parsing.
 Review source, documentation and Git history before making the repository public.
 
+### Internal test builds
+
+Set both `NANODOC_BUILD_DOMESTIC_URL` and `NANODOC_BUILD_INTERNATIONAL_URL` in the
+environment of the packaging command to compile in test gateways. Set
+`NANODOC_BUILD_REGION_ENDPOINT` to use a different country.is-compatible region
+service. These are URLs, and are embedded in the binaries. Keep credentials out
+of them. The existing runtime URL validation applies to the configured endpoints.
+
+Have internal CI require both gateway variables before packaging. Leaving both
+unset builds for production, while setting just one or supplying an empty
+gateway fails compilation. Leave the build variables unset in public releases.
+
 ## NanoPDF version numbering
 
 The `[workspace.package].version` field in the root [Cargo.toml](../Cargo.toml)

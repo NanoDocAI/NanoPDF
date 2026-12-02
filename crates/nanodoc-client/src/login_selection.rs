@@ -79,7 +79,13 @@ pub struct IpRegionClient {
 }
 
 impl IpRegionClient {
-    pub const DEFAULT_ENDPOINT: &'static str = "https://api.country.is/";
+    pub const DEFAULT_ENDPOINT: &'static str = match option_env!("NANODOC_BUILD_REGION_ENDPOINT") {
+        Some(endpoint) => {
+            assert!(!endpoint.is_empty(), "NANODOC_BUILD_REGION_ENDPOINT must be non-empty");
+            endpoint
+        }
+        None => "https://api.country.is/",
+    };
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
     pub fn new() -> Result<Self, RegionLookupError> {

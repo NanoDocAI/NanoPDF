@@ -286,7 +286,7 @@ fn async_entry_point_and_blocking_misuse_return_without_panicking() {
 
 #[test]
 fn invalid_configuration_is_rejected_before_any_request() {
-    assert_eq!(IpRegionClient::DEFAULT_ENDPOINT, "https://api.country.is/");
+    assert_eq!(IpRegionClient::DEFAULT_ENDPOINT, option_env!("NANODOC_BUILD_REGION_ENDPOINT").unwrap_or("https://api.country.is/"));
     assert_eq!(IpRegionClient::DEFAULT_TIMEOUT, Duration::from_secs(5));
     // Constructing a default client must not contact the service.
     assert!(IpRegionClient::new().is_ok());
