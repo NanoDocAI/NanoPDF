@@ -71,8 +71,7 @@ The PDF object graph *is* the model (`crates/engine/README.md` §The editing mod
   Selection uses visual rows and shared glyph-piece geometry. Reading-order and
   running-matter recognition remain heuristic.
 - The planned renderer replacement uses the `model` crate, a font engine and
-  DisplayList devices; only the first pieces of `model` exist. See
-  the dated [gap assessment](gaps.md).
+  DisplayList devices; only the first pieces of `model` exist.
 
 ## NanoDoc-enhanced reading
 
@@ -103,7 +102,7 @@ The PDF object graph *is* the model (`crates/engine/README.md` §The editing mod
   combining.
 - Other formats: images and text in (`create`); PNG/JPEG/TIFF, text, RTF, Word and HTML out
   (`export`, `render`); FDF/XFDF/XML/CSV/TXT form and comment data (`xfdf`); PKCS #12, X.509,
-  PEM/DER certificates (`sign`). Full matrix: [file-format-parity.md](file-format-parity.md).
+  PEM/DER certificates (`sign`).
 
 ## Agent control
 

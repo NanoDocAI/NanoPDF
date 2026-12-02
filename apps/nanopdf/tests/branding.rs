@@ -28,10 +28,6 @@ fn application_and_installer_have_an_independent_nanopdf_identity() {
     let wix = include_str!("../../../packaging/windows/nanopdf.wxs");
     assert!(wix.contains("<Directory Id=\"CraftSuiteFolder\" Name=\"NanoDoc\">"));
     assert!(!include_str!("../../../packaging/windows/install-policy.wxi").contains("ArtCraft"));
-    let desktop = include_str!("../../../packaging/linux/com.nanopdf.NanoPDF.desktop");
-    assert!(desktop.contains("Exec=nanopdf %U"));
-    assert!(desktop.contains("Icon=com.nanopdf.NanoPDF"));
-    assert!(!desktop.to_ascii_lowercase().contains("pdfcraft"));
 }
 
 #[test]

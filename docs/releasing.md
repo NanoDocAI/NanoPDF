@@ -254,17 +254,6 @@ neither the MSI nor the portable zip needs the Visual C++ redistributable.
 
 Locally: `dotnet tool install -g wix --version 5.0.2`, then `pwsh packaging/windows/package.ps1 -Arch x64`.
 
-### FreeBSD
-
-Run `packaging/freebsd/package.sh` on FreeBSD with the Rust toolchain and GUI libraries installed. The tarball is a `/usr/local`-style tree
-with a Freedesktop desktop entry, metainfo and icons. Verify the tarball against `SHA256SUMS.txt`.
-
-### Web
-
-`packaging/web/package.sh` runs `trunk build --release` in `apps/nanopdf-web` and zips the site
-with sample `_headers` and `.htaccess` files. Hosting (MIME types, compression, caching, iframes) is
-covered in [`packaging/web/README.md`](../packaging/web/README.md).
-
 ## Release environment
 
 Configure **Settings ▸ Environments ▸ release** in `NanoDocAI/NanoPDF`. The jobs

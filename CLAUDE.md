@@ -4,7 +4,6 @@ NanoPDF is a native Rust PDF application derived from the clean-room PdfCraft wo
 
 ## Start every session here
 1. Check `parity/acrobat-features.toml` and GitHub Issues for current priorities and feature status. If a local `plan/STATUS.md` exists, use it for additional working context.
-   - Read `docs/gaps.md` and `docs/target-app-parity.md` for inherited Acrobat-parity context before choosing longer-term work; revalidate their dated claims and estimates against the current checklist. Prefer confirmed gaps over new P2/P3 features.
    - "Shipped" in `parity/` means "exists and tested", not "as good as Acrobat". Don't mark a feature shipped on a generic test, and say in its notes what is still missing.
 2. Read `docs/architecture.md`, the README of the crate you're touching and the relevant public guide. Local files under `plan/`, when available, may add context but are not required build or contribution inputs.
 3. Follow the working sequence: orient → plan → implement + test → verify → record → commit. Work within the user's authorized scope; clarify decisions that require missing requirements or authorization.
@@ -53,7 +52,7 @@ NanoPDF is a native Rust PDF application derived from the clean-room PdfCraft wo
 - `cargo xtask fuzz --time 300` mutation-fuzzes open/render/edit/save in child processes. Findings land in `fuzz-out/findings/` (git-ignored; never commit corpus-derived files). Turn every real finding into a small synthetic regression test before fixing it.
 - `cargo xtask parity [--partial]` reports Acrobat-parity progress from `parity/acrobat-features.toml`. Update the entry when a feature ships.
 - `cargo xtask demo-pdf` builds `dist/demo/nanopdf-showcase.pdf` (needs Chrome) for visual checks.
-- For UI work, **look at the result**. Either launch `nanopdf --control FILE doc.pdf` and use `nanopdf-cli ui --control FILE screenshot --out x.png` (plus `inspect`, `click`, `key`, `type`, `command`, `set`), or take a headless shot with `cargo run -p nanopdf-ui-egui --example shot`. Check the documented behavior in `docs/ui-parity.md` and the relevant user guide. Control-channel tests use kittest (`crates/ui-egui/tests/it/control.rs`).
+- For UI work, **look at the result**. Either launch `nanopdf --control FILE doc.pdf` and use `nanopdf-cli ui --control FILE screenshot --out x.png` (plus `inspect`, `click`, `key`, `type`, `command`, `set`), or take a headless shot with `cargo run -p nanopdf-ui-egui --example shot`. Control-channel tests use kittest (`crates/ui-egui/tests/it/control.rs`).
 - Parallel agents: use a separate `CARGO_TARGET_DIR` per agent and separate git worktrees.
 
 ## Current bootstrap debt

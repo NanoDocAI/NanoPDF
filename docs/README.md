@@ -45,15 +45,6 @@ present, describes its API and tests.
 | --- | --- |
 | [Feature checklist](../parity/acrobat-features.toml) | Per-feature status and cited tests; reproduce with `cargo xtask parity --json`. |
 
-The inherited assessments below compare PDF workflows with public specifications
-and target applications. Read their review dates before relying on their claims,
-counts or estimates. They are backlog context rather than current release promises.
-
-- [Ranked gaps](gaps.md) and [target-app assessment](target-app-parity.md)
-- [PDF specification](pdf-spec-parity.md) and [file formats](file-format-parity.md)
-- [UI](ui-parity.md), [localization](localization-parity.md) and [hardware](hardware-parity.md)
-- [egui integration](egui-integration.md) and [PDF processing](pdf-processing.md)
-
 ## Documentation maintenance
 
 Keep product summaries in the READMEs, user instructions in guides and detailed
