@@ -136,7 +136,7 @@ FreeBSD and Web have separate packaging recipes.
 | Windows 11 on ARM64 | `nanopdf-<v>-windows-arm64.msi`, `nanopdf-<v>-windows-arm64-portable.zip` | `win-x64` (cross-compiled) |
 
 The ARM64 Windows build is cross-compiled on the x64 runner, so signing and WiX work as for the
-other Windows builds; `.github/workflows/windows-arm64.yml` installs and runs it on ARM64 hardware.
+other Windows builds. Installation and runtime checks on ARM64 hardware can be performed separately.
 
 Every binary reports its version (`nanopdf --version`, `nanopdf-cli --version`, *Help ▸ About*).
 The workflow sets `NANOPDF_BUILD_SHA` and `NANOPDF_BUILD_DATE` (`packaging/env.sh` fills them in
@@ -256,8 +256,7 @@ Locally: `dotnet tool install -g wix --version 5.0.2`, then `pwsh packaging/wind
 
 ### FreeBSD
 
-GitHub has no FreeBSD runners, so the `freebsd` job runs `packaging/freebsd/package.sh` in a FreeBSD
-VM with the packages from `.github/workflows/freebsd.yml`. The tarball is a `/usr/local`-style tree
+Run `packaging/freebsd/package.sh` on FreeBSD with the Rust toolchain and GUI libraries installed. The tarball is a `/usr/local`-style tree
 with a Freedesktop desktop entry, metainfo and icons. Verify the tarball against `SHA256SUMS.txt`.
 
 ### Web
@@ -289,8 +288,7 @@ final draft job `contents: write` through its job token.
 
 `.github/workflows/packaging-lint.yml` runs on changes to `packaging/` and the workflows: actionlint, shellcheck,
 a PowerShell parse, xmllint (WiX, plist, MIME), `desktop-file-validate`, `appstreamcli validate`, and
-the MSI icon-id check. The FreeBSD and Windows ARM64 workflows also exercise their packaging before a
-release does.
+the MSI icon-id check.
 
 ## Scanner detections
 
