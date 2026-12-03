@@ -1,19 +1,11 @@
 <#
 .SYNOPSIS
-  Authenticode-sign files with signtool, using whichever signing material is configured.
+  Authenticode-sign files with signtool using a certificate in CurrentUser/My.
 
 .DESCRIPTION
-  Tries, in order:
-    1. A local certificate thumbprint: WINDOWS_CERT_SHA1 (CurrentUser/My)
-    2. A code-signing certificate file:   WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
-    3. Azure Trusted Signing:             AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
-                                          AZURE_SIGNING_ENDPOINT (e.g. https://eus.codesigning.azure.net),
-                                          AZURE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE
-  With neither, it prints a warning and leaves the files unsigned (exit code 0), so test builds
-  still produce installers.
-
-  This is the one place to adapt when the signing setup changes (an HSM/cloud key, a different
-  timestamp server, ...). Optional overrides: WINDOWS_TIMESTAMP_URL, SIGNTOOL (path to signtool.exe).
+  WINDOWS_CERT_SHA1 selects the certificate by thumbprint. When absent, test builds
+  still produce unsigned installers and print a warning.
+  Optional overrides: WINDOWS_TIMESTAMP_URL, SIGNTOOL (path to signtool.exe).
 
 .EXAMPLE
   pwsh packaging/windows/sign.ps1 dist/nanopdf.exe dist/NanoPdf.msi
@@ -46,63 +38,13 @@ function Invoke-SignTool([string[]] $Arguments) {
 }
 
 $Files = $Files | ForEach-Object { (Resolve-Path $_).Path }
-$haveStore = [bool]$env:WINDOWS_CERT_SHA1
-$haveCert = [bool]$env:WINDOWS_CERTIFICATE
-$azureVars = 'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_CERT_PROFILE'
-$haveAzure = -not ($azureVars | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
-
-if (-not $haveStore -and -not $haveCert -and -not $haveAzure) {
-  Write-Warn "Windows signing secrets not set (WINDOWS_CERT_SHA1, WINDOWS_CERTIFICATE or AZURE_*): leaving unsigned: $($Files -join ', ')"
+if (-not $env:WINDOWS_CERT_SHA1) {
+  Write-Warn "WINDOWS_CERT_SHA1 is not set: leaving unsigned: $($Files -join ', ')"
   exit 0
 }
 
 $script:SignTool = Find-SignTool
 $common = @('sign', '/v', '/fd', 'SHA256', '/d', 'NanoPDF', '/du', 'https://nanodoc.paodingai.com')
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "nanopdf-sign-$([IO.Path]::GetRandomFileName())"
-New-Item -ItemType Directory -Path $tmp | Out-Null
-
-try {
-  if ($haveStore) {
-    $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.sectigo.com/rfc3161' }
-    Invoke-SignTool ($common + @('/tr', $ts, '/td', 'SHA256', '/sha1', $env:WINDOWS_CERT_SHA1) + $Files)
-  }
-  elseif ($haveCert) {
-    Write-Output "Signing with WINDOWS_CERTIFICATE: $($Files -join ', ')"
-    $pfx = Join-Path $tmp 'cert.pfx'
-    [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-    $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
-    $signArgs = $common + @('/tr', $ts, '/td', 'SHA256', '/f', $pfx)
-    if ($env:WINDOWS_CERTIFICATE_PASSWORD) { $signArgs += @('/p', $env:WINDOWS_CERTIFICATE_PASSWORD) }
-    Invoke-SignTool ($signArgs + $Files)
-  }
-  else {
-    Write-Output "Signing with Azure Trusted Signing ($env:AZURE_SIGNING_ACCOUNT / $env:AZURE_CERT_PROFILE): $($Files -join ', ')"
-    # The dlib authenticates with DefaultAzureCredential, which reads AZURE_TENANT_ID,
-    # AZURE_CLIENT_ID and AZURE_CLIENT_SECRET from the environment.
-    $trustedSigningVersion = '1.0.95'
-    $trustedSigningSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'
-    $pkg = Join-Path $tmp 'trusted-signing.zip'
-    $uri = "https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/$trustedSigningVersion/microsoft.trusted.signing.client.$trustedSigningVersion.nupkg"
-    Invoke-WebRequest -Uri $uri -OutFile $pkg
-    $actualHash = (Get-FileHash -Path $pkg -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actualHash -ne $trustedSigningSha256) {
-      throw "Microsoft.Trusted.Signing.Client $trustedSigningVersion checksum mismatch"
-    }
-    Expand-Archive -Path $pkg -DestinationPath (Join-Path $tmp 'client') -Force
-    $dlib = Get-ChildItem -Path (Join-Path $tmp 'client') -Recurse -Filter Azure.CodeSigning.Dlib.dll |
-      Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
-    if (-not $dlib) { throw 'Azure.CodeSigning.Dlib.dll not found in Microsoft.Trusted.Signing.Client' }
-    $metadata = Join-Path $tmp 'metadata.json'
-    @{
-      Endpoint               = $env:AZURE_SIGNING_ENDPOINT
-      CodeSigningAccountName = $env:AZURE_SIGNING_ACCOUNT
-      CertificateProfileName = $env:AZURE_CERT_PROFILE
-    } | ConvertTo-Json | Set-Content -Path $metadata -Encoding utf8
-    $ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.acs.microsoft.com' }
-    Invoke-SignTool ($common + @('/tr', $ts, '/td', 'SHA256', '/dlib', $dlib.FullName, '/dmdf', $metadata) + $Files)
-  }
-  Invoke-SignTool (@('verify', '/pa', '/v', '/tw') + $Files)
-}
-finally {
-  Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-}
+$ts = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.sectigo.com/rfc3161' }
+Invoke-SignTool ($common + @('/tr', $ts, '/td', 'SHA256', '/sha1', $env:WINDOWS_CERT_SHA1) + $Files)
+Invoke-SignTool (@('verify', '/pa', '/v', '/tw') + $Files)

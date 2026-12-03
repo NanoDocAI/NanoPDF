@@ -261,8 +261,7 @@ neither the MSI nor the portable zip needs the Visual C++ redistributable.
   (SHA-256, RFC 3161 timestamp) and verifies each result. The release runner
   selects its local certificate by thumbprint from `CurrentUser\My` and uses
   Sectigo RFC 3161 for timestamps. `WINDOWS_TIMESTAMP_URL` overrides the
-  timestamp server for manual packaging. Local packaging also supports PFX
-  and Azure Trusted Signing.
+  timestamp server for manual packaging.
 
 Locally: `dotnet tool install -g wix --version 5.0.2`, then `pwsh packaging/windows/package.ps1 -Arch x64`.
 
