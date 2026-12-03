@@ -88,7 +88,7 @@ jobs:
           persist-credentials: false
       - id: v
         name: Resolve version
-        uses: storytold/craft-common-actions/actions/resolve-version@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/resolve-version@94c8262155ee5424556db4e4983fe80ef9e779ba
         with:
           input-version: ${{ inputs.version }}
           app-title: NanoPDF
@@ -121,17 +121,17 @@ jobs:
         id: app-env
         # <PREFIX>_VERSION, _BUILD_DATE and _BUILD_SHA, with the prefix the app's packaging/env.sh
         # reads, so this workflow lists no apps and a new app needs no change here.
-        uses: storytold/craft-common-actions/actions/export-app-build-env@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/export-app-build-env@94c8262155ee5424556db4e4983fe80ef9e779ba
         with:
           app-name: nanopdf
           version: ${{ needs.version.outputs.version }}
           date: ${{ needs.version.outputs.date }}
       - name: Check out craft-fonts
-        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@94c8262155ee5424556db4e4983fe80ef9e779ba
         with:
           ref: b076417b5880bd4154bd22f00695b1d28c6bea83
       - name: Check out craft-i18n
-        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@94c8262155ee5424556db4e4983fe80ef9e779ba
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
@@ -197,17 +197,17 @@ jobs:
         id: app-env
         # <PREFIX>_VERSION, _BUILD_DATE and _BUILD_SHA, with the prefix the app's packaging/env.sh
         # reads, so this workflow lists no apps and a new app needs no change here.
-        uses: storytold/craft-common-actions/actions/export-app-build-env@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/export-app-build-env@94c8262155ee5424556db4e4983fe80ef9e779ba
         with:
           app-name: nanopdf
           version: ${{ needs.version.outputs.version }}
           date: ${{ needs.version.outputs.date }}
       - name: Check out craft-fonts
-        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@94c8262155ee5424556db4e4983fe80ef9e779ba
         with:
           ref: b076417b5880bd4154bd22f00695b1d28c6bea83
       - name: Check out craft-i18n
-        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@94c8262155ee5424556db4e4983fe80ef9e779ba
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
