@@ -5,7 +5,7 @@ exclude = ["vendor"]
 default-members = ["crates/*", "apps/nanopdf", "apps/nanopdf-cli", "xtask"]
 
 [workspace.package]
-version = "0.1.6"
+version = "1.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -27,40 +27,40 @@ craft-docpath = { version = "0.1.0", git = "https://github.com/storytold/craft-l
 # craft-update: app-specific pretend versions apply to startup and manual checks.
 craft-update = { git = "https://github.com/storytold/craft-libs", version = "=0.1.0", rev = "787a7a0f972fd1d7a7618fdbeca3a5267a0407ff", features = ["egui"] }
 # internal
-nanopdf-geom = { path = "crates/geom", version = "0.1.6" }
-nanopdf-filters = { path = "crates/filters", version = "0.1.6" }
-nanopdf-cos = { path = "crates/cos", version = "0.1.6" }
-nanopdf-crypt = { path = "crates/crypt", version = "0.1.6" }
-nanopdf-organize = { path = "crates/organize", version = "0.1.6" }
-nanopdf-measure = { path = "crates/measure", version = "0.1.6" }
-nanopdf-annot = { path = "crates/annot", version = "0.1.6" }
-nanopdf-audit = { path = "crates/audit", version = "0.1.6" }
-nanopdf-fonts = { path = "crates/fonts", version = "0.1.6" }
-nanopdf-model = { path = "crates/model", version = "0.1.6" }
-nanopdf-content = { path = "crates/content", version = "0.1.6" }
-nanopdf-redact = { path = "crates/redact", version = "0.1.6" }
-nanopdf-print = { path = "crates/print", version = "0.1.6" }
-nanopdf-xfdf = { path = "crates/xfdf", version = "0.1.6" }
-nanopdf-sign = { path = "crates/sign", version = "0.1.6" }
-nanopdf-optimize = { path = "crates/optimize", version = "0.1.6" }
-nanopdf-a11y = { path = "crates/a11y", version = "0.1.6" }
-nanopdf-oracle = { path = "crates/oracle", version = "0.1.6" }
-nanopdf-testkit = { path = "crates/testkit", version = "0.1.6" }
-nanopdf-ocr = { path = "crates/ocr", version = "0.1.6" }
-nanopdf-js = { path = "crates/js", version = "0.1.6" }
-nanopdf-compare = { path = "crates/compare", version = "0.1.6" }
-nanopdf-preflight = { path = "crates/preflight", version = "0.1.6" }
-nanopdf-export = { path = "crates/export", version = "0.1.6" }
-nanopdf-edit = { path = "crates/edit", version = "0.1.6" }
-nanopdf-create = { path = "crates/create", version = "0.1.6" }
-nanopdf-forms = { path = "crates/forms", version = "0.1.6" }
-nanopdf-xfa = { path = "crates/xfa", version = "0.1.6" }
-nanopdf-render = { path = "crates/render", version = "0.1.6" }
-nanopdf-engine = { path = "crates/engine", version = "0.1.6" }
-nanopdf-platform = { path = "crates/platform", version = "0.1.6" }
-nanopdf-ui-egui = { path = "crates/ui-egui", version = "0.1.6" }
-nanopdf-automation = { path = "crates/automation", version = "0.1.6", default-features = false }
-nanodoc-client = { path = "crates/nanodoc-client", version = "0.1.6" }
+nanopdf-geom = { path = "crates/geom", version = "1.0.0" }
+nanopdf-filters = { path = "crates/filters", version = "1.0.0" }
+nanopdf-cos = { path = "crates/cos", version = "1.0.0" }
+nanopdf-crypt = { path = "crates/crypt", version = "1.0.0" }
+nanopdf-organize = { path = "crates/organize", version = "1.0.0" }
+nanopdf-measure = { path = "crates/measure", version = "1.0.0" }
+nanopdf-annot = { path = "crates/annot", version = "1.0.0" }
+nanopdf-audit = { path = "crates/audit", version = "1.0.0" }
+nanopdf-fonts = { path = "crates/fonts", version = "1.0.0" }
+nanopdf-model = { path = "crates/model", version = "1.0.0" }
+nanopdf-content = { path = "crates/content", version = "1.0.0" }
+nanopdf-redact = { path = "crates/redact", version = "1.0.0" }
+nanopdf-print = { path = "crates/print", version = "1.0.0" }
+nanopdf-xfdf = { path = "crates/xfdf", version = "1.0.0" }
+nanopdf-sign = { path = "crates/sign", version = "1.0.0" }
+nanopdf-optimize = { path = "crates/optimize", version = "1.0.0" }
+nanopdf-a11y = { path = "crates/a11y", version = "1.0.0" }
+nanopdf-oracle = { path = "crates/oracle", version = "1.0.0" }
+nanopdf-testkit = { path = "crates/testkit", version = "1.0.0" }
+nanopdf-ocr = { path = "crates/ocr", version = "1.0.0" }
+nanopdf-js = { path = "crates/js", version = "1.0.0" }
+nanopdf-compare = { path = "crates/compare", version = "1.0.0" }
+nanopdf-preflight = { path = "crates/preflight", version = "1.0.0" }
+nanopdf-export = { path = "crates/export", version = "1.0.0" }
+nanopdf-edit = { path = "crates/edit", version = "1.0.0" }
+nanopdf-create = { path = "crates/create", version = "1.0.0" }
+nanopdf-forms = { path = "crates/forms", version = "1.0.0" }
+nanopdf-xfa = { path = "crates/xfa", version = "1.0.0" }
+nanopdf-render = { path = "crates/render", version = "1.0.0" }
+nanopdf-engine = { path = "crates/engine", version = "1.0.0" }
+nanopdf-platform = { path = "crates/platform", version = "1.0.0" }
+nanopdf-ui-egui = { path = "crates/ui-egui", version = "1.0.0" }
+nanopdf-automation = { path = "crates/automation", version = "1.0.0", default-features = false }
+nanodoc-client = { path = "crates/nanodoc-client", version = "1.0.0" }
 
 # pdf
 hayro = "0.7.1"
