@@ -71,7 +71,7 @@ jobs:
     if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     # Temporary pin before craft-common-actions #206: its StepSecurity-maintained
     # tool installers/cache require a subscription for private repositories.
-    uses: storytold/craft-common-actions/.github/workflows/gate.yml@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+    uses: storytold/craft-common-actions/.github/workflows/gate.yml@94c8262155ee5424556db4e4983fe80ef9e779ba
     with:
       # Windows dependency compilation can exceed the shared workflow's 60-minute default.
       # Stop the gate first to report a timeout and leave time for cleanup/cache handling.
