@@ -171,6 +171,7 @@ pub fn tools() -> Vec<ToolDef> {
             .ro()
             .with(schema(json!({ "doc": doc(), "page": { "type": "integer", "minimum": 1 }, "dpi": { "type": "number", "minimum": 1, "maximum": 600 },
                 "nanodoc_upright": { "type": "boolean", "description": "Apply NanoDoc's per-page reading orientation; does not upload or modify the PDF. Selection/layout tool coordinates remain in original displayed PDF points." },
+                "smooth_images": { "type": "boolean", "description": "Use the viewer's antialiased minification for large opaque images and solid-painted scan stencils without explicit interpolation hints. Default false preserves output sampling. Does not enable system fonts or modify the PDF. Cannot be combined with hide_text_block or hide_added_text." },
                 "hide_text_block": { "type": "integer", "minimum": 1, "description": "Render an inline editor background without this paragraph (number from text_paragraphs, resolved as text_edit does: refused once an edit merged that paragraph into a neighbour). Does not modify the document." },
                 "hide_added_text": { "type": "integer", "minimum": 1, "description": "Render a retyping background without this added text item (added index from object_list). Mutually exclusive with hide_text_block. Does not modify the document." }
             }), &["doc", "page"])),
