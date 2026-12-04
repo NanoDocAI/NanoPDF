@@ -339,6 +339,7 @@ impl NanoPdfApp {
         // Background documents keep their script output until their tab is selected: a print
         // or save request must never act on the current document instead.
         if activate {
+            self.clear_stale_doc_toast();
             let out = self.session.take_js_output(id);
             self.handle_js(id, out);
         }
@@ -369,8 +370,18 @@ impl NanoPdfApp {
             return;
         }
         if source.security_summary().is_some() || source.xfa.is_some() {
+            self.pending_nanodoc.retain(|job| job.id != id);
+            self.nanodoc_reparse_needed.remove(&id);
             let kind = super::nanodoc::NanoDocFailureKind::UnsupportedDocument;
-            self.notify(kind.toast_text(false));
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
+            return;
+        }
+        if source.bytes.is_empty() || source.bytes.len() > nanodoc_client::MAX_UPLOAD_BYTES {
+            self.pending_nanodoc.retain(|job| job.id != id);
+            self.nanodoc_reparse_needed.remove(&id);
+            let kind = super::nanodoc::NanoDocFailureKind::FileTooLarge;
+            self.notify_for_doc(id, kind.toast_text(false));
             self.mark_nanodoc_failed(id, kind);
             return;
         }
@@ -394,7 +405,7 @@ impl NanoPdfApp {
             }
             Err(_) => {
                 let kind = super::nanodoc::NanoDocFailureKind::Stage(super::nanodoc::NanoDocFailureStage::Preparing);
-                self.notify(kind.toast_text(false));
+                self.notify_for_doc(id, kind.toast_text(false));
                 self.mark_nanodoc_failed(id, kind);
                 return;
             }
@@ -408,7 +419,7 @@ impl NanoPdfApp {
         });
         if spawned.is_err() {
             let kind = super::nanodoc::NanoDocFailureKind::Stopped;
-            self.notify(kind.toast_text(false));
+            self.notify_for_doc(id, kind.toast_text(false));
             self.mark_nanodoc_failed(id, kind);
             return;
         }
@@ -448,14 +459,17 @@ impl NanoPdfApp {
                 Ok(Ok(result)) => {
                     self.nanodoc_cache_sources.insert(job.id, result.source);
                     if let Err(selection_failure) = self.apply_nanodoc_result_detailed(job.id, &result.result) {
-                        let retry = result.source != "uploaded" && !job.retrying;
-                        if retry {
+                        let session_limit =
+                            matches!(selection_failure, Some(nanopdf_engine::nanodoc::SelectionFailure::MemoryLimit("64 MiB per session")));
+                        let retry = result.source != "uploaded" && !job.retrying && !session_limit;
+                        if retry && self.toast_doc == Some(job.id) {
                             // The processing stage describes recovery; do not leave the
                             // rejected cache's selection error visible after it succeeds.
                             self.toast = None;
+                            self.toast_doc = None;
                         }
-                        if let Err(error) = result.reject() {
-                            self.notify(error);
+                        if !session_limit && let Err(error) = result.reject() {
+                            self.notify_for_doc(job.id, error);
                         }
                         if retry {
                             // Reject first, then share a replacement produced by another
@@ -469,20 +483,20 @@ impl NanoPdfApp {
                         self.mark_nanodoc_failed(job.id, kind);
                     }
                     if let Some(warning) = result.warning {
-                        self.notify(warning);
+                        self.notify_for_doc(job.id, warning);
                     }
                 }
                 Ok(Err(error)) => {
                     let has_previous = self.nanodoc_document(job.id).is_some();
                     let kind = super::nanodoc::NanoDocFailureKind::from_parse_error(&error);
-                    self.notify(kind.toast_text(has_previous));
+                    self.notify_for_doc(job.id, kind.toast_text(has_previous));
                     self.mark_nanodoc_failed(job.id, kind);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => waiting.push(job),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     let has_previous = self.nanodoc_document(job.id).is_some();
                     let kind = super::nanodoc::NanoDocFailureKind::Stopped;
-                    self.notify(kind.toast_text(has_previous));
+                    self.notify_for_doc(job.id, kind.toast_text(has_previous));
                     self.mark_nanodoc_failed(job.id, kind);
                 }
             }
@@ -916,6 +930,7 @@ impl NanoPdfApp {
             Some(a) if a >= self.views.len() => Some(self.views.len() - 1),
             other => other,
         };
+        self.clear_stale_doc_toast();
     }
 
     /// Moves the tab at `from` so it sits at `to` (#1537). The same document stays active

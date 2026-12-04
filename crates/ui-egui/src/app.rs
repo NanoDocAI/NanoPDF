@@ -171,6 +171,7 @@ impl NanoPdfApp {
             pinned_tools: Vec::new(),
             pin_tool_search: String::new(),
             toast: None,
+            toast_doc: None,
             toast_script: None,
             script_messages: std::collections::VecDeque::new(),
             script_messages_dropped: 0,
@@ -366,7 +367,27 @@ impl NanoPdfApp {
         // A left-out count it replaces is said again once the toast is free.
         self.script_messages_dropped = self.script_messages_dropped.saturating_add(std::mem::take(&mut self.toast_dropped));
         self.toast = Some((msg.into(), 0.0));
+        self.toast_doc = None;
         self.toast_script = None;
+    }
+
+    /// Show a document-scoped toast only while `id` is the active tab, and clear it on tab switch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn notify_for_doc(&mut self, id: DocId, msg: impl Into<String>) {
+        if self.active_ids().is_some_and(|(_, active)| active == id) {
+            self.notify(msg);
+            self.toast_doc = Some(id);
+        }
+    }
+
+    /// Drop any active document-scoped toast once another tab or Home becomes active.
+    pub(crate) fn clear_stale_doc_toast(&mut self) {
+        if let Some(doc) = self.toast_doc
+            && self.active_ids().map(|(_, active)| active) != Some(doc)
+        {
+            self.toast = None;
+            self.toast_doc = None;
+        }
     }
 
     /// Notify with a static message in the UI language.
@@ -643,6 +664,7 @@ impl eframe::App for NanoPdfApp {
         self.process_picked();
         // Last, after everything that can open or answer the "save changes?" question.
         self.attend_save_prompt(ctx);
+        self.clear_stale_doc_toast();
         self.sync_native_menu(ctx);
         self.sync_titles(ctx);
     }

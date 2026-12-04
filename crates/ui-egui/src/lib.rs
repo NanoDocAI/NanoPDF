@@ -443,6 +443,8 @@ pub struct NanoPdfApp {
     /// Search query for the Pin a tool selection dialog.
     pub pin_tool_search: String,
     pub toast: Option<(String, f64)>,
+    /// Document that owns the current toast when it reports a tab-scoped status (such as NanoDoc).
+    toast_doc: Option<DocId>,
     /// The form script message the toast shows now, if it shows one: drawn with its title and
     /// icon (#4293).
     pub toast_script: Option<nanopdf_engine::js::Message>,

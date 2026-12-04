@@ -290,6 +290,10 @@ impl NanoPdfApp {
         self.nanodoc_layers.clear();
         self.nanodoc_failures.clear();
         self.document_copy = None;
+        if self.toast_doc.is_some() {
+            self.toast = None;
+            self.toast_doc = None;
+        }
         for view in &mut self.views {
             view.clear_nanodoc_view();
         }
@@ -312,6 +316,10 @@ impl NanoPdfApp {
         self.nanodoc_failures.remove(&id);
         #[cfg(not(target_arch = "wasm32"))]
         self.nanodoc_reparse_needed.remove(&id);
+        if self.toast_doc == Some(id) {
+            self.toast = None;
+            self.toast_doc = None;
+        }
         self.document_copy = None;
         if let Some(view) = self.views.iter_mut().find(|view| view.id == id) {
             view.clear_nanodoc_view();
@@ -347,7 +355,10 @@ impl NanoPdfApp {
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.notify_nanodoc_selection_failure(error.clone());
+                if self.active_ids().is_some_and(|(_, active)| active == id) {
+                    self.notify_nanodoc_selection_failure(error.clone());
+                    self.toast_doc = Some(id);
+                }
                 return Err(Some(error));
             }
         };
@@ -358,7 +369,10 @@ impl NanoPdfApp {
             .fold(0usize, |bytes, (_, layer)| bytes.saturating_add(layer.retained_bytes()));
         if used.saturating_add(prepared.retained_bytes()) > nanopdf_engine::nanodoc::MAX_SESSION_BYTES {
             let error = nanopdf_engine::nanodoc::SelectionFailure::MemoryLimit("64 MiB per session");
-            self.notify_nanodoc_selection_failure(error.clone());
+            if self.active_ids().is_some_and(|(_, active)| active == id) {
+                self.notify_nanodoc_selection_failure(error.clone());
+                self.toast_doc = Some(id);
+            }
             return Err(Some(error));
         }
         let Some(view) = self.views.iter_mut().find(|view| view.id == id) else { return Err(None) };
@@ -368,6 +382,10 @@ impl NanoPdfApp {
         self.nanodoc_failures.remove(&id);
         #[cfg(not(target_arch = "wasm32"))]
         self.nanodoc_reparse_needed.remove(&id);
+        if self.toast_doc == Some(id) {
+            self.toast = None;
+            self.toast_doc = None;
+        }
         Ok(())
     }
 

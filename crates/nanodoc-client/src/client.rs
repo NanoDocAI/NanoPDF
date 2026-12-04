@@ -10,6 +10,7 @@ use thiserror::Error;
 const MIB: usize = 1024 * 1024;
 // Match nanodoc-web's upload.max_size_bytes default and deployment configurations.
 const MAX_UPLOAD: usize = 200 * MIB;
+pub const MAX_UPLOAD_BYTES: usize = MAX_UPLOAD;
 const MAX_JOB_JSON: usize = MIB;
 const MAX_ARCHIVE: usize = 32 * MIB;
 const MAX_RESULT_JSON: usize = 48 * MIB;

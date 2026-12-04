@@ -1229,3 +1229,149 @@ fn nanodoc_copy_toast_and_layout_checkbox_follow_ui_language() {
     }
     crate::i18n::set_current(previous);
 }
+
+fn oversized_valid_pdf() -> Vec<u8> {
+    let mut pdf = Vec::with_capacity(nanodoc_client::MAX_UPLOAD_BYTES + 1024);
+    pdf.extend_from_slice(b"%PDF-1.4\n%");
+    pdf.resize(pdf.len() + nanodoc_client::MAX_UPLOAD_BYTES, b' ');
+    pdf.push(b'\n');
+    let off1 = pdf.len();
+    pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    let off2 = pdf.len();
+    pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    let off3 = pdf.len();
+    pdf.extend_from_slice(b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n");
+    let xref = pdf.len();
+    pdf.extend_from_slice(
+        format!(
+            "xref\n0 4\n0000000000 65535 f \n{off1:010} 00000 n \n{off2:010} 00000 n \n{off3:010} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    assert!(pdf.len() > nanodoc_client::MAX_UPLOAD_BYTES);
+    pdf
+}
+
+#[test]
+fn oversized_document_limit_toast_does_not_bleed_into_subsequent_normal_documents() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let previous = crate::i18n::current();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+
+    let mut app = NanoPdfApp::new();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    let settings = NanoDocSettings { base_url: "http://127.0.0.1:1".into(), access_token: "oat_oversized-test".into() };
+    app.set_nanodoc_settings(settings.clone());
+
+    // 1. Opening an oversized (> 200 MiB) PDF fails synchronously without spawning a worker
+    //    and displays the upload-limit toast while that oversized tab is active.
+    app.open_bytes("oversized.pdf", Some("/synthetic/oversized.pdf".into()), oversized_valid_pdf()).unwrap();
+    let oversized_id = app.views[0].id;
+    assert!(app.pending_nanodoc.is_empty(), "oversized PDF must be rejected before spawning a worker");
+    assert_eq!(app.nanodoc_failure(oversized_id), Some(&NanoDocFailureKind::FileTooLarge));
+    assert_eq!(app.toast.as_ref().map(|(t, _)| t.as_str()), Some("NanoDoc: File exceeds the 200 MiB limit"));
+
+    // 2. Opening a normal document immediately clears the oversized document's toast
+    //    and enhances the normal document independently.
+    let normal_bytes = app.session.create_blank(200.0, 200.0, 1).unwrap().as_ref().clone();
+    app.open_bytes("normal.pdf", Some("/synthetic/normal.pdf".into()), normal_bytes).unwrap();
+    let normal_id = app.views[1].id;
+    assert_eq!(app.active, Some(1));
+    assert!(app.toast.is_none(), "opening a normal tab must clear the previous document's limit toast");
+    assert_eq!(app.pending_nanodoc.len(), 1);
+    assert_eq!(app.pending_nanodoc[0].id, normal_id);
+
+    // 3. Re-enabling NanoDoc while the oversized tab remains open in the background must not
+    //    pop the upload-limit toast over the active normal tab, while preserving the failure badge on tab 0.
+    app.set_nanodoc_settings(NanoDocSettings::default());
+    app.set_nanodoc_settings(settings.clone());
+    assert!(app.toast.is_none(), "background oversized tab must not notify over the active normal tab");
+    assert_eq!(app.nanodoc_failure(oversized_id), Some(&NanoDocFailureKind::FileTooLarge));
+    assert_eq!(app.pending_nanodoc.len(), 1);
+    assert_eq!(app.pending_nanodoc[0].id, normal_id);
+    app.pending_nanodoc.clear();
+    assert!(app.apply_nanodoc_result(normal_id, &result()));
+    assert!(app.nanodoc_document(normal_id).is_some());
+
+    // 4. Switching to the oversized tab shows its persistent toolbar warning badge, and toggling
+    //    NanoDoc on while the oversized tab is active pops the toast and clears it upon switching
+    //    back to the normal tab in the UI.
+    app.active = Some(0);
+    app.set_nanodoc_settings(NanoDocSettings::default());
+    app.set_nanodoc_settings(settings);
+    app.pending_nanodoc.clear();
+    assert!(app.apply_nanodoc_result(normal_id, &result()));
+    assert_eq!(app.toast.as_ref().map(|(t, _)| t.as_str()), Some("NanoDoc: File exceeds the 200 MiB limit"));
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
+    h.run_steps(2);
+    h.get_by_label("NanoDoc: file too large");
+    h.state_mut().active = Some(1);
+    h.run_steps(2);
+    assert!(h.state().toast.is_none());
+    h.get_by_label("NanoDoc: block copying available");
+
+    // 5. An asynchronous background-tab failure in poll_pending_nanodoc must also keep its failure
+    //    scoped to its own tab without hijacking the active tab's toast.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let oversized_bytes = h.state().session.get(oversized_id).unwrap().bytes.clone();
+    h.state_mut().pending_nanodoc.push(crate::PendingNanoDoc {
+        id: oversized_id,
+        bytes: oversized_bytes,
+        receiver,
+        progress: Default::default(),
+        retrying: false,
+    });
+    sender
+        .send(Err(nanodoc_client::ParseError {
+            stage: nanodoc_client::ParseStage::Downloading,
+            kind: nanodoc_client::ParseErrorKind::ResultLimit("ZIP download exceeds 32 MiB"),
+            message: "NanoDoc limit exceeded: ZIP download exceeds 32 MiB".into(),
+        }))
+        .unwrap();
+    h.run_steps(2);
+    assert!(h.state().toast.is_none(), "background tab parse error must not overwrite the active normal tab");
+    assert_eq!(h.state().nanodoc_failure(oversized_id), Some(&NanoDocFailureKind::ResultLimitExceeded("ZIP download exceeds 32 MiB")));
+
+    crate::i18n::set_current(previous);
+}
+
+#[test]
+fn session_memory_limit_records_failure_without_retry_loop() {
+    let previous = crate::i18n::current();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+
+    let mut app = app("oat_synthetic");
+    app.set_option("language", "en").unwrap();
+    let make_large_result = |ch: &str| ParseResult {
+        markdown: String::new(),
+        result_json: Some(serde_json::json!({"items":[{
+            "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}],
+            "text": ch.repeat(15 * 1024 * 1024)
+        }]})),
+    };
+    for (index, ch) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        if index > 0 {
+            let bytes = app.session.create_blank(200.0, 200.0, 1).unwrap();
+            app.open_bytes(&format!("doc-{index}.pdf"), None, bytes.as_ref().clone()).unwrap();
+        }
+        assert!(app.apply_nanodoc_result(app.views[index].id, &make_large_result(ch)));
+    }
+
+    let fifth_bytes = app.session.create_blank(200.0, 200.0, 1).unwrap();
+    app.open_bytes("fifth.pdf", None, fifth_bytes.as_ref().clone()).unwrap();
+    let fifth_id = app.views[4].id;
+    let fifth_bytes = app.session.get(fifth_id).unwrap().bytes.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.pending_nanodoc.push(crate::PendingNanoDoc { id: fifth_id, bytes: fifth_bytes, receiver, progress: Default::default(), retrying: false });
+    sender.send(Ok(make_large_result("e").into())).unwrap();
+    app.poll_pending_nanodoc(&egui::Context::default());
+    assert!(app.pending_nanodoc.is_empty());
+    assert_eq!(app.nanodoc_failure(fifth_id), Some(&NanoDocFailureKind::ResultLimitExceeded("64 MiB per session")));
+    assert_eq!(
+        app.toast.as_ref().map(|(t, _)| t.as_str()),
+        Some("NanoDoc memory limit exceeded: 64 MiB per session. Existing reading data is retained.")
+    );
+
+    crate::i18n::set_current(previous);
+}
