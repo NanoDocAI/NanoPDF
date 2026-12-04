@@ -6,7 +6,8 @@ use crate::{
 };
 use nanopdf_engine::nanodoc::{NanoDocLayoutRegion, NanoDocSelection};
 
-pub(crate) const LAYOUT_COLOR: Color32 = Color32::from_rgb(30, 116, 204);
+// The middle violet stop of the original NanoDoc logo (assets/app-icon/nanopdf.svg).
+pub(crate) const LAYOUT_COLOR: Color32 = Color32::from_rgb(0x67, 0x63, 0xF6);
 const MAX_VISIBLE_BOXES: usize = 20_000;
 const MAX_LABELS: usize = 500;
 const BUTTON_SIZE: f32 = 28.0;
@@ -122,7 +123,8 @@ pub(super) fn hit(layer: &NanoDocSelection, page: usize, xf: &PageXform, clip: R
     if !layer.can_copy_element(block.element) || !button_rect(block, xf, clip)?.contains(p) {
         return None;
     }
-    let mut hit = Hit::new(Owner::NanoDocCopy { element: block.element, region }, Layer::Text, egui::CursorIcon::PointingHand);
+    // Painted after page content: its cursor and press must win over the content underneath.
+    let mut hit = Hit::new(Owner::NanoDocCopy { element: block.element, region }, Layer::Overlay, egui::CursorIcon::PointingHand);
     hit.tip = Some(copy_label(block).to_owned());
     Some(hit)
 }
@@ -301,6 +303,32 @@ mod tests {
         assert!(hit(&layer, 0, &xf, xf.rect, Some((0, 1)), button.center()).is_some());
         assert!(hit(&layer, 0, &xf, xf.rect, Some((1, 0)), button.center()).is_none());
     }
+    #[test]
+    fn copy_button_cursor_and_press_win_over_page_content() {
+        let layer = layer();
+        let xf = PageXform { rect: Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(400.)), rot: 0., pw: 200., ph: 200. };
+        let button = button_rect(&layer.layout_regions(0)[0], &xf, xf.rect).unwrap();
+        let button_hit = hit(&layer, 0, &xf, xf.rect, Some((0, 0)), button.center()).unwrap();
+        for tool in [crate::QuickTool::Select, crate::QuickTool::ColumnSelect] {
+            for content_layer in [Layer::Text, Layer::Link, Layer::Comment, Layer::Field, Layer::Placed, Layer::Handle, Layer::Editor] {
+                let underneath = Hit::new(Owner::Link { index: 0 }, content_layer, egui::CursorIcon::Text);
+                let mut router = crate::page_router::PageRouter::default();
+                router.press(0, [button_hit.clone(), underneath.clone()], tool);
+                assert_eq!(router.owner(0), Some(button_hit.owner), "{tool:?}: {content_layer:?}");
+                let ctx = egui::Context::default();
+                let mut cursor = crate::page_cursor::PageCursor::default();
+                cursor.claim_with_tip(button_hit.layer, button_hit.icon, button_hit.tip.clone());
+                cursor.claim(underneath.layer, underneath.icon);
+                let mut tip = None;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| tip = cursor.resolve(ui.ctx(), tool));
+                // No renderer consumes the font texture in this cursor-only test.
+                output.textures_delta.clear();
+                assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::PointingHand, "{tool:?}: {content_layer:?}");
+                assert_eq!(tip, button_hit.tip);
+            }
+        }
+    }
+
     #[test]
     fn hover_buttons_follow_rotation_zoom_and_clip_without_capturing_block_bodies() {
         let layer = layer();

@@ -39,6 +39,10 @@ pub(super) fn edit_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui, t: &Tokens, g:
             run = Some("app.preferences");
         }
         if icons::button(ui, "x", 26.0, false, tl!("Close panel")).clicked() {
+            // Closing Edit ends its tools too, just like Back: finish any open paragraph
+            // before returning to reading so layout inspection can be enabled again.
+            app.left = LeftPanel::AllTools;
+            app.enter_mode(crate::Mode::AllTools);
             app.left_open = false;
         }
     });

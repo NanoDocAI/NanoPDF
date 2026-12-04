@@ -1158,6 +1158,7 @@ struct PageEnv<'a> {
     middle_gesture: bool,
     modal: bool,
     navigation_enabled: bool,
+    nanodoc_enabled: bool,
     nanodoc: Option<&'a nanopdf_engine::nanodoc::NanoDocSelection>,
     nanodoc_overlay: bool,
     paper: Color32,
@@ -2204,7 +2205,10 @@ fn page_overlays(ui: &mut egui::Ui, view: &mut DocView, frame: &mut PageFrame<'_
         crate::image_pick::page_input(resp, &xf, i, info, doc, pointer, view);
     }
     crate::image_pick::drop_stale(doc, view);
-    crate::image_pick::paint(painter, &xf, i, info, view);
+    // Hide the native picture decoration as soon as enhancement is enabled, even without blocks.
+    if !frame.env.nanodoc_enabled {
+        crate::image_pick::paint(painter, &xf, i, info, view);
+    }
     // A cancelled press ends no selection: no markup or redaction is made from it.
     if !view.press_cancelled {
         comments::page_after_text(resp, &pcx, view);
@@ -3797,6 +3801,7 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
 
     scroll = refine_goto_point(scroll, view, &ScrollGeometry { rects: &rects, y_shift, content_w, content_h, avail, middle_gesture, hand });
     let selection_wheel = view.selection_drag && navigation_enabled && unobstructed && !single_paging && ui.rect_contains_pointer(avail);
+    let nanodoc_enabled = app.nanodoc_settings.is_enabled();
     let env = PageEnv {
         added: &added,
         allowed,
@@ -3829,11 +3834,8 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
         middle_gesture,
         modal,
         navigation_enabled,
-        nanodoc: app
-            .nanodoc_layers
-            .get(&view.id)
-            .filter(|layer| app.nanodoc_settings.is_enabled() && layer.is_current(doc))
-            .map(std::sync::Arc::as_ref),
+        nanodoc_enabled,
+        nanodoc: app.nanodoc_layers.get(&view.id).filter(|layer| nanodoc_enabled && layer.is_current(doc)).map(std::sync::Arc::as_ref),
         nanodoc_overlay: app.nanodoc_overlay,
         paper,
         show_page_edge_shadows: app.show_page_edge_shadows,

@@ -2659,6 +2659,7 @@ animation effects	Off	关
 	32 MiB per document	每份文档上限为 32 MiB
 	64 MiB per session	当前会话上限为 64 MiB
 	Show NanoDoc layout blocks	显示 NanoDoc 内容区域
+	NanoDoc layout blocks were hidden for PDF editing.	已关闭 NanoDoc 内容区域显示，以便编辑 PDF。
 	NanoDoc: block copying available	NanoDoc：可复制完整内容
 	NanoDoc: block copying available (cached)	NanoDoc：可复制完整内容（缓存）
 	NanoDoc: native text selection	NanoDoc：原生文本划词

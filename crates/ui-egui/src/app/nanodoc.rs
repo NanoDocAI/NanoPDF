@@ -190,6 +190,7 @@ impl NanoPdfApp {
 
     /// Block copying supplements native selection on every page.
     pub(crate) fn nanodoc_selection_bar(&mut self, index: usize, ui: &mut egui::Ui) {
+        self.hide_nanodoc_layout_while_editing();
         if self.full_screen {
             return;
         }
@@ -228,6 +229,19 @@ impl NanoPdfApp {
                 }
             });
         });
+        // A checkbox click cannot restore diagnostics over the active PDF editor.
+        self.hide_nanodoc_layout_while_editing();
+    }
+
+    /// Keep layout diagnostics out of PDF editing; enhancement and its blocks stay available.
+    pub(crate) fn hide_nanodoc_layout_while_editing(&mut self) {
+        let editing = self.mode == crate::Mode::Edit
+            || self.left_open && self.left == crate::LeftPanel::Tool("edit")
+            || matches!(self.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText);
+        if self.nanodoc_overlay && editing {
+            self.nanodoc_overlay = false;
+            self.notify_tr("NanoDoc layout blocks were hidden for PDF editing.");
+        }
     }
 }
 

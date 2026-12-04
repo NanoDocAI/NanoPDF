@@ -1598,6 +1598,55 @@ fn supplied_financial_tables_drag_in_visual_order_with_and_without_enhancement()
     assert_eq!(std::fs::read(path).unwrap(), bytes.as_ref().clone());
 }
 
+/// The overlay button covers native glyphs but keeps its own cursor and press.
+#[test]
+fn nanodoc_copy_button_keeps_its_hand_over_native_text() {
+    for tool in ["select", "column-select"] {
+        let (mut h, _) = harness(move |app| {
+            app.set_option("zoom", "100").unwrap();
+            app.set_option("quick", tool).unwrap();
+            app.set_nanodoc_settings(nanodoc_client::NanoDocSettings { access_token: "oat_ui-synthetic".into(), ..Default::default() });
+            assert!(app.apply_nanodoc_result(
+                app.views[0].id,
+                &nanodoc_client::ParseResult {
+                    markdown: String::new(),
+                    result_json: Some(serde_json::json!({"items":[{
+                        "type":"paragraph","text":"Entire recognized paragraph", "locations":[{"page":1,"box":[10,40,20,90]}]
+                    }]})),
+                }
+            ));
+        });
+        let xf = h.state().views[0].page_xform(0).unwrap();
+        h.hover_at(xf.norm_to_screen(15. / 300., 70. / 200.));
+        h.run_steps(1);
+        let on_text = h.state().views[0].glyph_screen_pos(0, 2).unwrap();
+        let violet = egui::Color32::from_rgb(0x67, 0x63, 0xF6);
+        assert!(
+            h.output()
+                .shapes
+                .iter()
+                .any(|shape| { matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == violet && rect.rect.contains(on_text)) }),
+            "fixture must place the copy button over native text"
+        );
+        h.hover_at(on_text);
+        h.run_steps(1);
+        assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::PointingHand, "{tool}");
+        if tool == "select"
+            && let Some(path) = std::env::var_os("NANOPDF_COPY_CURSOR_QA_IMAGE")
+        {
+            let _gpu = crate::gpu();
+            h.render().unwrap().save(path).unwrap();
+        }
+        click(&mut h, on_text);
+        assert!(copied(&h, "Entire recognized paragraph"));
+        assert!(h.state().views[0].selected_text().is_none());
+        h.state_mut().set_nanodoc_settings(nanodoc_client::NanoDocSettings::default());
+        h.hover_at(on_text);
+        h.run_steps(2);
+        assert_eq!(h.output().platform_output.cursor_icon, if tool == "select" { egui::CursorIcon::Text } else { egui::CursorIcon::Crosshair });
+    }
+}
+
 /// Hover block copy and native selection coexist on the same text.
 #[test]
 fn nanodoc_hover_button_copies_the_whole_block_and_native_actions_copy_only_selection() {
@@ -1688,10 +1737,10 @@ fn nanodoc_zoomed_out_button_remains_visible_and_copies_outside_the_page() {
         h.run_steps(1);
         let button = xf.norm_to_screen(290. / 300., 10. / 200.) + egui::vec2(18., 14.);
         assert!(!xf.rect.contains(button));
-        let blue = egui::Color32::from_rgb(30, 116, 204);
+        let violet = egui::Color32::from_rgb(0x67, 0x63, 0xF6);
         let visible_button = |h: &Harness<'_, NanoPdfApp>| {
             h.output().shapes.iter().any(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) => rect.fill == blue && rect.rect.contains(button) && shape.clip_rect.contains_rect(rect.rect),
+                egui::Shape::Rect(rect) => rect.fill == violet && rect.rect.contains(button) && shape.clip_rect.contains_rect(rect.rect),
                 _ => false,
             })
         };
@@ -1730,7 +1779,7 @@ fn nanodoc_whole_table_hover_highlights_all_copy_parts_on_the_first_frame() {
             }
         ));
     });
-    let fill = egui::Color32::from_rgb(30, 116, 204).gamma_multiply(0.09);
+    let fill = egui::Color32::from_rgb(0x67, 0x63, 0xF6).gamma_multiply(0.09);
     for (page, y) in [(1, 30.), (0, 100.), (0, 30.)] {
         let xf = h.state().views[0].page_xform(page).unwrap();
         h.hover_at(xf.norm_to_screen(0.2, y / 200.));

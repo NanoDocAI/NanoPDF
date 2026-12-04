@@ -1900,6 +1900,63 @@ fn a_clicked_picture_is_selected_and_copied_in_its_original_format() {
     assert_eq!(h.state().views[i].picked_image, None);
 }
 
+#[test]
+fn nanodoc_enhancement_hides_the_picked_picture_highlight_until_disabled() {
+    let qa_dir = std::env::var_os("NANOPDF_IMAGE_SELECTION_QA_DIR").map(std::path::PathBuf::from);
+    let _gpu = qa_dir.as_ref().map(|_| crate::gpu());
+    let (_, mut h) = picture_harness();
+    let i = h.state().active.unwrap();
+    let id = h.state().views[i].id;
+    let at = h.state().views[i].page_screen_rect(0).unwrap().center();
+    crate::support::input::coalesced_click(&mut h, at);
+    let picked = h.state().views[i].picked_image.expect("the picture is selected");
+    let highlighted = |h: &Harness<'_, NanoPdfApp>| {
+        h.output().shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if (rect.stroke.color == egui::Color32::from_rgb(0x3A, 0x7B, 0xF0)
+                    || rect.fill == egui::Color32::from_rgba_unmultiplied(0x3A, 0x7B, 0xF0, 50))
+                    && rect.rect.contains(at))
+        })
+    };
+    assert!(highlighted(&h), "enhancement off shows the native image selection");
+
+    h.state_mut().set_nanodoc_settings(nanodoc_client::NanoDocSettings { access_token: "oat_ui-synthetic".into(), ..Default::default() });
+    h.run_steps(2);
+    assert!(!highlighted(&h), "enabling enhancement hides the frame before parsing finishes");
+    assert_eq!(h.state().views[i].picked_image, Some(picked), "only the decoration is hidden");
+
+    assert!(h.state_mut().apply_nanodoc_result(
+        id,
+        &nanodoc_client::ParseResult {
+            markdown: String::new(),
+            result_json: Some(serde_json::json!({"items":[{
+                "type":"figure", "text":"Recognized figure", "locations":[{"page":1,"box":[0,0,40,30]}]
+            }]})),
+        }
+    ));
+    h.run_steps(2);
+    crate::support::input::coalesced_click(&mut h, at);
+    assert!(!highlighted(&h), "clicking the image with parsed blocks must not restore its blue frame");
+    assert!(h.state().views[i].picked_image.is_some());
+    if let Some(dir) = &qa_dir {
+        h.render().unwrap().save(dir.join("enhancement-on.png")).unwrap();
+    }
+    h.event(egui::Event::Copy);
+    h.run_steps(2);
+    assert!(h.state().last_copied_file.is_some(), "native image copying remains available");
+
+    h.state_mut().clear_nanodoc_layer(id);
+    h.run_steps(2);
+    assert!(!highlighted(&h), "missing blocks do not restore the frame while enhancement is enabled");
+
+    h.state_mut().set_nanodoc_settings(nanodoc_client::NanoDocSettings::default());
+    h.run_steps(2);
+    assert!(highlighted(&h), "disabling enhancement restores the selected image's frame");
+    if let Some(dir) = &qa_dir {
+        h.render().unwrap().save(dir.join("enhancement-off.png")).unwrap();
+    }
+}
+
 /// A picture picked with the Select tool, then deleted in Edit text & images, leaves no highlight
 /// behind on the empty spot where it was.
 #[test]

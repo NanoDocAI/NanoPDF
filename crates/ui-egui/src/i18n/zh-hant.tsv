@@ -2613,6 +2613,7 @@ animation effects	Off	關
 	NanoDoc: block copying available (cached)	NanoDoc：可複製完整內容（快取）
 	NanoDoc: native text selection	NanoDoc：原生文字選取
 	Show NanoDoc layout blocks	顯示 NanoDoc 內容區域
+	NanoDoc layout blocks were hidden for PDF editing.	已關閉 NanoDoc 內容區域顯示，以便編輯 PDF。
 
 # NanoDoc copy actions by content type.
 	Copy entire table	複製整個表格
