@@ -151,6 +151,8 @@ impl NanoPdfApp {
             #[cfg(not(target_arch = "wasm32"))]
             pending_nanodoc: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            nanodoc_reparse_needed: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache_sources: Default::default(),

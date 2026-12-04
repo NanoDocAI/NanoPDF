@@ -376,6 +376,7 @@ impl NanoPdfApp {
         }
         let bytes = source.bytes.clone();
         self.nanodoc_failures.remove(&id);
+        self.nanodoc_reparse_needed.remove(&id);
         let job = match self.session.nanodoc_job(id, settings) {
             Ok(job) => {
                 let scope = self
@@ -894,6 +895,8 @@ impl NanoPdfApp {
         let id = self.views.remove(index).id;
         self.nanodoc_layers.remove(&id);
         self.nanodoc_failures.remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.nanodoc_reparse_needed.remove(&id);
         #[cfg(not(target_arch = "wasm32"))]
         self.pending_nanodoc.retain(|job| job.id != id);
         #[cfg(not(target_arch = "wasm32"))]

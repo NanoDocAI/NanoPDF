@@ -203,14 +203,17 @@ impl NanoPdfApp {
         let native = enabled && active.is_some() && !enhanced;
         let unsaved = native && active.is_some_and(|(index, _)| self.has_unsaved_work(index));
         let processing = enabled && active.is_some_and(|(_, id)| self.pending_nanodoc.iter().any(|job| job.id == id));
+        let reparse_needed = native && !unsaved && !processing && active.is_some_and(|(_, id)| self.nanodoc_reparse_needed(id));
         let tip: std::borrow::Cow<'_, str> = if let Some(kind) = &failure {
             kind.hover_text(enhanced).into()
         } else if !signed_in {
             tl!("NanoDoc: sign in for block copying").into()
         } else if unsaved {
-            tl!("Unsaved changes; save, then right-click to reparse").into()
+            tl!("File content changed; save, then right-click NanoDoc to reparse").into()
         } else if processing {
             if enhanced { tl!("Reparsing; previous enhancement kept").into() } else { tl!("NanoDoc is processing…").into() }
+        } else if reparse_needed {
+            tl!("File content changed; right-click NanoDoc to reparse").into()
         } else if native {
             tl!("No enhancement on this page; right-click to reparse").into()
         } else if enabled {
@@ -232,9 +235,11 @@ impl NanoPdfApp {
         } else if !signed_in || !enabled {
             None
         } else if unsaved {
-            Some(("save", ui.visuals().warn_fg_color, tl!("NanoDoc: unsaved changes")))
+            Some(("save", ui.visuals().warn_fg_color, tl!("NanoDoc: file content changed (unsaved)")))
         } else if processing {
             Some(("clock", tokens.accent, tl!("NanoDoc: enhancement processing")))
+        } else if reparse_needed {
+            Some(("rotate-cw", ui.visuals().warn_fg_color, tl!("NanoDoc: file content changed")))
         } else if native {
             Some(("circle-help", ui.visuals().warn_fg_color, tl!("NanoDoc: enhancement unavailable")))
         } else {

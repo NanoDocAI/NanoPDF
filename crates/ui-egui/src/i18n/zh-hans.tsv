@@ -2653,13 +2653,18 @@ animation effects	Off	关
 	NanoDoc: uploading…	NanoDoc：正在上传…
 	NanoDoc: parsing…	NanoDoc：正在解析…
 	NanoDoc: downloading results…	NanoDoc：正在下载解析结果…
-	Unsaved changes; save, then right-click to reparse	有未保存修改，保存后右键重新解析
+	File content changed; save, then right-click NanoDoc to reparse	文件内容已更改，保存后右键 NanoDoc 可重新解析
 	NanoDoc is processing…	NanoDoc 正在处理…
 	No enhancement on this page; right-click to reparse	当前页暂无增强，右键可重新解析
+	File content changed; right-click NanoDoc to reparse	文件内容已更改，右键 NanoDoc 可重新解析
 	Reparsing; previous enhancement kept	正在重新解析（原增强仍可用）
-	NanoDoc: unsaved changes	NanoDoc：有未保存的修改
+	NanoDoc: file content changed (unsaved)	NanoDoc：文件内容已更改（未保存）
 	NanoDoc: enhancement processing	NanoDoc：增强处理中
+	NanoDoc: file content changed	NanoDoc：文件内容已更改
 	NanoDoc: enhancement unavailable	NanoDoc：增强不可用
+	“{name}” changed on disk and was reloaded. Right-click NanoDoc to reparse.	“{name}”内容已更改并自动重新加载，右键 NanoDoc 可重新解析。
+	“{name}” changed on disk and was reloaded.	“{name}”内容已更改并自动重新加载。
+	Saved “{name}”. File content changed; right-click NanoDoc to reparse.	已保存“{name}”。文件内容已更改，右键 NanoDoc 可重新解析。
 	NanoDoc: unsupported	NanoDoc：不支持此文档
 	NanoDoc: file too large	NanoDoc：文件过大
 	NanoDoc: access denied	NanoDoc：无访问权限
@@ -2746,3 +2751,7 @@ animation effects	Off	关
 	Updates are not configured for this NanoPDF build. It will not download or install upstream releases.	当前 NanoPDF 构建未配置更新功能，不会下载或安装上游发行版。
 	NanoDoc website	NanoDoc 官网
 	Retry	重试
+
+# Save blocked (locked / access denied / read-only) toast.
+	Couldn't save “{name}”: the file is read-only. Remove the read-only attribute or use Save as… ({e})	无法保存“{name}”：文件为只读，请取消只读属性或使用“另存为…”（{e}）
+	Couldn't save “{name}”: the file may be open in another app (such as WPS) or lack write permission. Close it and retry, or use Save as… ({e})	无法保存“{name}”：文件可能正被其他程序（如 WPS）占用或缺少写入权限，请关闭占用程序后重试或使用“另存为…”（{e}）

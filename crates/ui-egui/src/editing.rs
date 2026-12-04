@@ -16,6 +16,8 @@ pub use save::PendingOverwrite;
 pub(crate) use save::download;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use save::in_document_folder;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use save::{SaveBlockKind, classify_save_block};
 pub use save::{SaveTarget, write_atomically};
 #[cfg(test)]
 pub(crate) use save::{is_mail_temp_copy, save_dialog_folder};
@@ -134,10 +136,10 @@ impl NanoPdfApp {
             }
             _ => None,
         };
-        let (form_before, page_count_before, had_xfa) = if let Some(d) = self.session.get(id) {
-            (Some(std::sync::Arc::clone(&d.form)), d.info.pages.len(), d.xfa.is_some())
+        let (form_before, page_count_before, had_xfa, was_dirty) = if let Some(d) = self.session.get(id) {
+            (Some(std::sync::Arc::clone(&d.form)), d.info.pages.len(), d.xfa.is_some(), d.dirty)
         } else {
-            (None, 0, false)
+            (None, 0, false, false)
         };
         // A deletion moves the comments after it on the page: these say where the selected one,
         // and the one open in the panel's editor, went.
@@ -204,6 +206,17 @@ impl NanoPdfApp {
                         nanopdf_engine::EditNotice::Undrawn(t) => crate::content_ui::undrawn_message(t),
                         nanopdf_engine::EditNotice::BackdropsLeftOff { pages } => crate::marks_ui::backdrops_left_off_message(pages),
                     });
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = was_dirty;
+                #[cfg(not(target_arch = "wasm32"))]
+                if !was_dirty
+                    && self.toast.is_none()
+                    && self.nanodoc_settings.is_enabled()
+                    && self.nanodoc_account_ui.signed_in()
+                    && self.session.get(id).is_some_and(|d| d.dirty && d.security_summary().is_none() && d.xfa.is_none())
+                {
+                    self.notify_tr("File content changed; save, then right-click NanoDoc to reparse");
                 }
                 let out = self.session.take_js_output(id);
                 self.handle_js(id, out);

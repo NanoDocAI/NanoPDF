@@ -428,23 +428,27 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
         page: 0,
         text: nanopdf_engine::AddedText { text: "Edited text".into(), rect: [40.0, 100.0, 180.0, 125.0], ..Default::default() },
     }));
+    assert_eq!(h.state().toast.as_ref().map(|(msg, _)| msg.as_str()), Some("File content changed; save, then right-click NanoDoc to reparse"));
     h.run_steps(3);
     h.get_by_label("NanoDoc: native text selection");
+    assert!(h.query_all_by_label("File content changed; save, then right-click NanoDoc to reparse").count() >= 1);
     // The overlay itself also exposes the explanation without stealing button clicks.
-    h.get_by_label("NanoDoc: unsaved changes").hover();
+    h.get_by_label("NanoDoc: file content changed (unsaved)").hover();
     h.run_steps(90);
-    h.get_by_label("Unsaved changes; save, then right-click to reparse");
+    assert!(h.query_all_by_label("File content changed; save, then right-click NanoDoc to reparse").count() >= 2);
     if let Some(path) = std::env::var_os("NANOPDF_NATIVE_TOOLTIP_QA_IMAGE") {
         h.render().unwrap().save(path).unwrap();
     }
-    // A saved revision is no longer blocked by unsaved changes, but still needs a new result.
+    // A saved revision is no longer blocked by unsaved changes, and keeps the unified content-changed prompt.
     let bytes = h.state_mut().session.save_bytes(id).unwrap();
     h.state_mut().session.mark_saved(id, bytes.clone(), None).unwrap();
+    h.state_mut().mark_nanodoc_reparse_needed(id);
     h.run_steps(3);
-    h.get_by_label("NanoDoc: enhancement unavailable");
+    h.get_by_label("NanoDoc: file content changed");
+    assert!(h.query_all_by_label("File content changed; right-click NanoDoc to reparse").count() >= 1);
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("No enhancement on this page; right-click to reparse");
+    assert_eq!(h.query_all_by_label("File content changed; right-click NanoDoc to reparse").count(), 2);
 
     let (sender, receiver) = mpsc::channel();
     h.state_mut().pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
@@ -493,4 +497,222 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
     h.get_by_label("NanoDoc: sign in for block copying");
+}
+
+#[test]
+fn disk_reload_notifies_and_explains_that_file_content_changed() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::time::{Duration, SystemTime};
+
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("nanopdf-nanodoc-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _guard = TempDir(dir.clone());
+    let path = dir.join("doc.pdf");
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.run_inline = true;
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    let first = app.session.create_blank(300.0, 400.0, 1).unwrap();
+    let second = app.session.create_blank(300.0, 400.0, 2).unwrap();
+    std::fs::write(&path, first.as_ref()).unwrap();
+    let path_str = path.to_string_lossy().into_owned();
+    app.open_path(&path_str);
+    app.pending_nanodoc.clear();
+    app.toast = None;
+
+    let parsed = nanodoc_client::ParseResult {
+        markdown: String::new(),
+        result_json: Some(serde_json::json!({"items":[{
+            "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}],
+            "lines":[{"text":"OCR", "chars":[
+                {"text":"O","box":[10,10,20,20]},
+                {"text":"C","box":[20,10,30,20]},
+                {"text":"R","box":[30,10,40,20]}
+            ]}]
+        }]})),
+    };
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
+    h.run_steps(4);
+    let id = h.state().views[0].id;
+    h.state_mut().pending_nanodoc.clear();
+    h.state_mut().toast = None;
+    assert!(h.state_mut().apply_nanodoc_result(id, &parsed));
+    h.run_steps(2);
+    h.get_by_label("NanoDoc: block copying available");
+
+    // External save on disk while unfocused triggers in-place reload without auto-uploading to NanoDoc,
+    // and defers the reload toast until the window regains focus.
+    h.input_mut().focused = false;
+    std::fs::write(&path, second.as_ref()).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(60)).unwrap();
+    h.run_steps(3);
+
+    assert_eq!(h.state().session.get(id).unwrap().info.pages.len(), 2);
+    assert!(h.state().pending_nanodoc.is_empty(), "disk reload must not auto-upload for reparse");
+    assert!(h.state().nanodoc_document(id).is_none());
+    assert!(h.state().toast.is_none(), "toast waits while window is unfocused");
+    h.input_mut().time = Some(10.0);
+    h.run_steps(2);
+    assert!(h.state().toast.is_none());
+    h.input_mut().time = None;
+
+    h.input_mut().focused = true;
+    h.run_steps(2);
+    assert_eq!(
+        h.state().toast.as_ref().map(|(msg, _)| msg.as_str()),
+        Some("“doc.pdf” changed on disk and was reloaded. Right-click NanoDoc to reparse.")
+    );
+    h.get_by_label("NanoDoc: file content changed");
+    h.get_by_label("File content changed; right-click NanoDoc to reparse");
+    assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    assert_eq!(h.query_all_by_label("File content changed; right-click NanoDoc to reparse").count(), 2);
+
+    // Starting and completing a reparse clears the content-changed badge.
+    let (sender, receiver) = mpsc::channel();
+    let bytes = h.state().session.get(id).unwrap().bytes.clone();
+    h.state_mut().nanodoc_reparse_needed.remove(&id);
+    h.state_mut().pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
+    h.run_steps(2);
+    assert!(h.query_by_label("NanoDoc: file content changed").is_none());
+    h.get_by_label("NanoDoc: enhancement processing");
+    sender.send(Ok(parsed.into())).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("NanoDoc: file content changed").is_none());
+    h.get_by_label("NanoDoc: block copying available");
+
+    // Turning NanoDoc off still notifies on disk reload, without the NanoDoc reparse hint.
+    h.state_mut().set_option("nanodoc", "off").unwrap();
+    h.state_mut().toast = None;
+    let third = h.state_mut().session.create_blank(300.0, 400.0, 3).unwrap();
+    std::fs::write(&path, third.as_ref()).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(120)).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().session.get(id).unwrap().info.pages.len(), 3);
+    assert_eq!(h.state().toast.as_ref().map(|(msg, _)| msg.as_str()), Some("“doc.pdf” changed on disk and was reloaded."));
+    assert!(h.query_by_label("File content changed; right-click NanoDoc to reparse").is_none());
+
+    // Chinese UI catalogs include all new strings.
+    let zh_hans = crate::i18n::Lang::from_code("zh-hans").unwrap();
+    let zh_hant = crate::i18n::Lang::from_code("zh-hant").unwrap();
+    for key in [
+        "“{name}” changed on disk and was reloaded. Right-click NanoDoc to reparse.",
+        "“{name}” changed on disk and was reloaded.",
+        "Saved “{name}”. File content changed; right-click NanoDoc to reparse.",
+        "File content changed; right-click NanoDoc to reparse",
+        "File content changed; save, then right-click NanoDoc to reparse",
+        "NanoDoc: file content changed",
+        "NanoDoc: file content changed (unsaved)",
+    ] {
+        assert_ne!(crate::i18n::tr(zh_hans, key), key, "missing zh-hans translation for {key:?}");
+        assert_ne!(crate::i18n::tr(zh_hant, key), key, "missing zh-hant translation for {key:?}");
+    }
+}
+
+#[test]
+fn in_client_annotation_and_save_unify_content_changed_prompts() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("nanopdf-nanodoc-local-edit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _guard = TempDir(dir.clone());
+    let path = dir.join("annotated.pdf");
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    let bytes = app.session.create_blank(300.0, 400.0, 1).unwrap();
+    std::fs::write(&path, bytes.as_ref()).unwrap();
+    app.open_path(&path.to_string_lossy());
+    app.pending_nanodoc.clear();
+    app.toast = None;
+
+    let parsed = nanodoc_client::ParseResult {
+        markdown: String::new(),
+        result_json: Some(serde_json::json!({"items":[{
+            "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}],
+            "lines":[{"text":"OCR", "chars":[
+                {"text":"O","box":[10,10,20,20]},
+                {"text":"C","box":[20,10,30,20]},
+                {"text":"R","box":[30,10,40,20]}
+            ]}]
+        }]})),
+    };
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
+    h.run_steps(4);
+    let id = h.state().views[0].id;
+    h.state_mut().pending_nanodoc.clear();
+    h.state_mut().toast = None;
+    assert!(h.state_mut().apply_nanodoc_result(id, &parsed));
+    h.run_steps(2);
+
+    // Annotating inside NanoPDF notifies once and shows the unified unsaved content-changed prompt.
+    let highlight = nanopdf_engine::Shape::TextMarkup {
+        kind: nanopdf_engine::Markup::Highlight,
+        quads: vec![nanopdf_engine::rect_quad([10.0, 10.0, 40.0, 20.0])],
+    };
+    assert!(h.state_mut().apply_edit(nanopdf_engine::Edit::AddAnnotation(nanopdf_engine::NewAnnotation {
+        page: 0,
+        style: nanopdf_engine::Style::default_for(&highlight),
+        shape: highlight,
+        contents: "note".into(),
+        author: String::new(),
+    })));
+    assert_eq!(h.state().toast.as_ref().map(|(msg, _)| msg.as_str()), Some("File content changed; save, then right-click NanoDoc to reparse"));
+    h.state_mut().toast = None;
+    // Further edits while already dirty do not spam repeated toasts.
+    let underline = nanopdf_engine::Shape::TextMarkup {
+        kind: nanopdf_engine::Markup::Underline,
+        quads: vec![nanopdf_engine::rect_quad([10.0, 30.0, 40.0, 40.0])],
+    };
+    assert!(h.state_mut().apply_edit(nanopdf_engine::Edit::AddAnnotation(nanopdf_engine::NewAnnotation {
+        page: 0,
+        style: nanopdf_engine::Style::default_for(&underline),
+        shape: underline,
+        contents: "second".into(),
+        author: String::new(),
+    })));
+    assert!(h.state().toast.is_none());
+
+    h.run_steps(2);
+    h.get_by_label("NanoDoc: file content changed (unsaved)");
+    h.get_by_label("File content changed; save, then right-click NanoDoc to reparse");
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    assert_eq!(h.query_all_by_label("File content changed; save, then right-click NanoDoc to reparse").count(), 2);
+
+    // Saving in place transitions to the exact same saved content-changed state as external disk reloads.
+    assert!(h.state_mut().save_active(crate::SaveTarget::InPlace));
+    assert_eq!(
+        h.state().toast.as_ref().map(|(msg, _)| msg.as_str()),
+        Some("Saved “annotated.pdf”. File content changed; right-click NanoDoc to reparse.")
+    );
+    h.run_steps(2);
+    h.get_by_label("NanoDoc: file content changed");
+    assert!(h.query_all_by_label("File content changed; right-click NanoDoc to reparse").count() >= 1);
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    assert!(h.query_all_by_label("File content changed; right-click NanoDoc to reparse").count() >= 2);
 }

@@ -194,6 +194,28 @@ impl NanoPdfApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn nanodoc_reparse_needed(&self, id: DocId) -> bool {
+        if !self.nanodoc_settings.is_enabled() {
+            return false;
+        }
+        let Some(bytes) = self.nanodoc_reparse_needed.get(&id).and_then(std::sync::Weak::upgrade) else {
+            return false;
+        };
+        let Some(source) = self.session.get(id) else { return false };
+        std::sync::Arc::ptr_eq(&source.bytes, &bytes)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn mark_nanodoc_reparse_needed(&mut self, id: DocId) {
+        if let Some(source) = self.session.get(id)
+            && source.security_summary().is_none()
+            && source.xfa.is_none()
+        {
+            self.nanodoc_reparse_needed.insert(id, std::sync::Arc::downgrade(&source.bytes));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn mark_nanodoc_failed(&mut self, id: DocId, kind: NanoDocFailureKind) {
         if let Some(source) = self.session.get(id) {
             self.nanodoc_failures.insert(id, NanoDocFailure { bytes: std::sync::Arc::downgrade(&source.bytes), kind });
@@ -275,6 +297,7 @@ impl NanoPdfApp {
         {
             self.pending_nanodoc.clear();
             self.nanodoc_cache_sources.clear();
+            self.nanodoc_reparse_needed.clear();
             if self.nanodoc_settings.is_enabled() {
                 let files: Vec<_> = self.views.iter().filter_map(|view| Some((view.id, self.session.get(view.id)?.path.clone()?))).collect();
                 for (id, path) in files {
@@ -287,6 +310,8 @@ impl NanoPdfApp {
     pub fn clear_nanodoc_layer(&mut self, id: DocId) {
         self.nanodoc_layers.remove(&id);
         self.nanodoc_failures.remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.nanodoc_reparse_needed.remove(&id);
         self.document_copy = None;
         if let Some(view) = self.views.iter_mut().find(|view| view.id == id) {
             view.clear_nanodoc_view();
@@ -341,6 +366,8 @@ impl NanoPdfApp {
         view.set_nanodoc_rotations(prepared.view_rotations().clone());
         self.nanodoc_layers.insert(id, std::sync::Arc::new(prepared));
         self.nanodoc_failures.remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.nanodoc_reparse_needed.remove(&id);
         Ok(())
     }
 
@@ -405,6 +432,20 @@ impl NanoPdfApp {
         });
         #[cfg(target_arch = "wasm32")]
         let processing: Option<&str> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let changed_hint = if !enhanced && processing.is_none() && self.nanodoc_settings.is_enabled() && self.nanodoc_account_ui.signed_in() {
+            if self.has_unsaved_work(index) && self.session.get(id).is_some_and(|doc| doc.security_summary().is_none() && doc.xfa.is_none()) {
+                Some(tl!("File content changed; save, then right-click NanoDoc to reparse"))
+            } else if self.nanodoc_reparse_needed(id) {
+                Some(tl!("File content changed; right-click NanoDoc to reparse"))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(target_arch = "wasm32")]
+        let changed_hint: Option<&str> = None;
         let status = if enhanced {
             #[cfg(not(target_arch = "wasm32"))]
             let cached = self.nanodoc_cache_sources.get(&id) == Some(&"cache");
@@ -420,6 +461,8 @@ impl NanoPdfApp {
                 if let Some(processing) = processing {
                     ui.spinner();
                     ui.label(processing);
+                } else if let Some(hint) = changed_hint {
+                    ui.label(hint);
                 }
                 if self.nanodoc_settings.is_enabled() {
                     ui.add_enabled(blocks > 0, crate::widgets::checkbox(&mut self.nanodoc_overlay, tl!("Show NanoDoc layout blocks")));

@@ -2587,9 +2587,10 @@ animation effects	Off	關
 	The current PDF is unavailable.	目前 PDF 文件不可用。
 	NanoDoc is on (click to turn off, right-click for menu)	NanoDoc 已開啟（點擊關閉，右鍵選單）
 	NanoDoc is off (click to turn on, right-click for menu)	NanoDoc 已關閉（點擊開啟，右鍵選單）
-	Unsaved changes; save, then right-click to reparse	有未儲存修改，儲存後右鍵重新解析
+	File content changed; save, then right-click NanoDoc to reparse	檔案內容已變更，儲存後右鍵 NanoDoc 可重新解析
 	NanoDoc is processing…	NanoDoc 正在處理…
 	No enhancement on this page; right-click to reparse	目前頁面暫無增強，右鍵可重新解析
+	File content changed; right-click NanoDoc to reparse	檔案內容已變更，右鍵 NanoDoc 可重新解析
 	Reparsing; previous enhancement kept	正在重新解析（原增強仍可用）
 	Encrypted or dynamic form PDFs are not supported	不支援加密或動態表單文件
 	File exceeds the 200 MiB limit	檔案超過 200 MiB 上限
@@ -2620,6 +2621,11 @@ animation effects	Off	關
 	NanoDoc: {msg} (previous enhancement kept)	NanoDoc：{msg}（已保留原增強）
 	NanoDoc: {msg}	NanoDoc：{msg}
 	NanoDoc: enhancement unavailable	NanoDoc：增強不可用
+	NanoDoc: file content changed	NanoDoc：檔案內容已變更
+	NanoDoc: file content changed (unsaved)	NanoDoc：檔案內容已變更（未儲存）
+	“{name}” changed on disk and was reloaded. Right-click NanoDoc to reparse.	「{name}」內容已變更並自動重新載入，右鍵 NanoDoc 可重新解析。
+	“{name}” changed on disk and was reloaded.	「{name}」內容已變更並自動重新載入。
+	Saved “{name}”. File content changed; right-click NanoDoc to reparse.	已儲存「{name}」。檔案內容已變更，右鍵 NanoDoc 可重新解析。
 	NanoDoc: unsupported	NanoDoc：不支援此文件
 	NanoDoc: file too large	NanoDoc：檔案過大
 	NanoDoc: access denied	NanoDoc：無存取權限
@@ -2730,3 +2736,7 @@ animation effects	Off	關
 	Updates are not configured for this NanoPDF build. It will not download or install upstream releases.	目前 NanoPDF 建置未設定更新功能，不會下載或安裝上游發行版本。
 	NanoDoc website	NanoDoc 官網
 	Retry	重試
+
+# Save blocked (locked / access denied / read-only) toast.
+	Couldn't save “{name}”: the file is read-only. Remove the read-only attribute or use Save as… ({e})	無法儲存「{name}」：檔案為唯讀，請取消唯讀屬性或使用「另存新檔…」（{e}）
+	Couldn't save “{name}”: the file may be open in another app (such as WPS) or lack write permission. Close it and retry, or use Save as… ({e})	無法儲存「{name}」：檔案可能正被其他程式（如 WPS）佔用或缺少寫入權限，請關閉佔用程式後重試或使用「另存新檔…」（{e}）

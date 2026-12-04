@@ -276,6 +276,9 @@ pub struct NanoPdfApp {
     nanodoc_layers: std::collections::HashMap<DocId, std::sync::Arc<nanopdf_engine::nanodoc::NanoDocSelection>>,
     /// Snapshot-bound failures; weak references never keep old PDF bytes alive after edits.
     nanodoc_failures: std::collections::HashMap<DocId, app::nanodoc::NanoDocFailure>,
+    /// Documents reloaded from disk whose previous NanoDoc layer no longer matches the new bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    nanodoc_reparse_needed: std::collections::HashMap<DocId, std::sync::Weak<Vec<u8>>>,
     nanodoc_settings: nanodoc_client::NanoDocSettings,
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_account_ui: app::nanodoc_account::AccountUi,

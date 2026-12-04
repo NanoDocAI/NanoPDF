@@ -121,6 +121,7 @@ fn a_rebuilt_file_reloads_in_place_keeping_the_page_and_zoom() {
     assert_eq!(pages(&h), 4, "the new version shows");
     assert_eq!((app.views.len(), app.views[0].id), (1, id), "in the same tab");
     assert_eq!((app.views[0].current, app.views[0].zoom), (2, 1.5), "at the same page and zoom");
+    assert_eq!(app.toast.as_ref().map(|(m, _)| m.as_str()), Some("“thesis.pdf” changed on disk and was reloaded."));
 }
 
 #[test]
@@ -365,4 +366,117 @@ fn opening_a_file_that_is_open_focuses_its_tab() {
     h.run_steps(2);
     let app = h.state();
     assert_eq!((app.views.len(), app.active, app.views[0].id), (2, Some(0), id), "focused, not opened again");
+}
+
+#[test]
+fn reload_toast_waits_until_window_is_focused_and_tab_is_active() {
+    let file = TempPdf::new("deferred-toast", &fixture(2));
+    let mut h = harness(&file.path);
+    h.state_mut().toast = None;
+
+    // 1. Modified on disk while NanoPDF is in the background: no toast timer starts until focus returns.
+    h.input_mut().focused = false;
+    file.rebuild(&fixture(3));
+    h.run_steps(3);
+    assert_eq!(pages(&h), 3, "document still reloads in place in the background");
+    assert!(h.state().toast.is_none(), "toast must wait while window is unfocused");
+    h.input_mut().time = Some(10.0);
+    h.run_steps(3);
+    assert!(h.state().toast.is_none(), "toast must not expire while unfocused");
+
+    // Returning focus shows the reload toast.
+    h.input_mut().focused = true;
+    h.run_steps(2);
+    assert_eq!(h.state().toast.as_ref().map(|(m, _)| m.as_str()), Some("“thesis.pdf” changed on disk and was reloaded."));
+
+    // 2. Modified on disk while viewing another tab: waits until the user switches back to this tab.
+    h.state_mut().toast = None;
+    h.state_mut().open_bytes("other.pdf", None, fixture(1)).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().active, Some(1));
+    file.rebuild(&fixture(4));
+    h.run_steps(3);
+    assert!(h.state().toast.is_none(), "background tab reload must wait until activated");
+    h.state_mut().active = Some(0);
+    h.run_steps(2);
+    assert_eq!(h.state().toast.as_ref().map(|(m, _)| m.as_str()), Some("“thesis.pdf” changed on disk and was reloaded."));
+}
+
+#[test]
+fn blocked_save_shows_clear_toast_and_recovers_after_unblock() {
+    let file = TempPdf::new("save-blocked-toast", &fixture(2));
+    let mut h = harness(&file.path);
+    rotate_first_page(&mut h);
+
+    // Mark the file read-only so writing fails with PermissionDenied.
+    let mut perms = std::fs::metadata(&file.path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&file.path, perms.clone()).unwrap();
+
+    assert!(!h.state_mut().save_active(SaveTarget::InPlace));
+    assert_eq!(h.state().dialog, None, "no modal dialog is opened");
+    let toast = h.state().toast.as_ref().map(|(m, _)| m.as_str()).unwrap_or_default();
+    assert!(toast.contains("read-only") && toast.contains("Save as…"), "unexpected toast: {toast}");
+    assert!(dirty(&h), "unsaved edits stay intact");
+
+    // Once unblocked, saving again succeeds.
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&file.path, perms).unwrap();
+    assert!(h.state_mut().save_active(SaveTarget::InPlace));
+    assert!(!dirty(&h));
+}
+
+#[test]
+fn overwrite_changed_failing_with_permission_denied_shows_clear_toast() {
+    let file = TempPdf::new("overwrite-then-blocked-toast", &fixture(2));
+    let mut h = harness(&file.path);
+    rotate_first_page(&mut h);
+
+    file.rebuild(&fixture(4));
+    h.run_steps(3);
+    let mut perms = std::fs::metadata(&file.path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&file.path, perms.clone()).unwrap();
+
+    assert!(!h.state_mut().save_active(SaveTarget::InPlace));
+    h.run_steps(2);
+    assert_eq!(h.state().dialog, Some(nanopdf_ui_egui::Dialog::OverwriteChanged));
+    h.get_by_label("Save anyway").click();
+    h.run_steps(3);
+    assert_eq!(h.state().dialog, None);
+    let toast = h.state().toast.as_ref().map(|(m, _)| m.as_str()).unwrap_or_default();
+    assert!(toast.contains("read-only") && toast.contains("Save as…"), "unexpected toast: {toast}");
+    assert!(dirty(&h));
+
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    let _ = std::fs::set_permissions(&file.path, perms);
+}
+
+#[cfg(unix)]
+#[test]
+fn in_use_or_denied_save_shows_wps_hint_toast_and_recovers_after_unblock() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let file = TempPdf::new("save-denied-dir-toast", &fixture(2));
+    let mut h = harness(&file.path);
+    rotate_first_page(&mut h);
+
+    // Make the parent directory non-writable (target itself is not read-only) so writing fails
+    // with PermissionDenied -> SaveBlockKind::InUseOrDenied.
+    std::fs::set_permissions(&file.dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::File::create(file.dir.join("probe")).is_ok() {
+        let _ = std::fs::set_permissions(&file.dir, std::fs::Permissions::from_mode(0o755));
+        return;
+    }
+
+    assert!(!h.state_mut().save_active(SaveTarget::InPlace));
+    assert_eq!(h.state().dialog, None, "no modal dialog is opened");
+    let toast = h.state().toast.as_ref().map(|(m, _)| m.as_str()).unwrap_or_default();
+    assert!(toast.contains("WPS") && toast.contains("Save as…"), "unexpected toast: {toast}");
+    assert!(dirty(&h));
+
+    std::fs::set_permissions(&file.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(h.state_mut().save_active(SaveTarget::InPlace));
+    assert!(!dirty(&h));
 }
