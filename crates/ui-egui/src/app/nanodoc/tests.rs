@@ -46,7 +46,13 @@ fn nanodoc_failure_stays_on_toolbar_until_success_and_is_scoped_to_the_document(
     let bytes = app.session.get(id).unwrap().bytes.clone();
     let (sender, receiver) = std::sync::mpsc::channel();
     app.pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
-    sender.send(Err("NanoDoc returned HTTP 502 Bad Gateway".into())).unwrap();
+    sender
+        .send(Err(nanodoc_client::ParseError {
+            stage: nanodoc_client::ParseStage::Parsing,
+            kind: nanodoc_client::ParseErrorKind::Http(502),
+            message: "NanoDoc returned HTTP 502 Bad Gateway".into(),
+        }))
+        .unwrap();
     let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
     h.run_steps(3);
     // The transient notification is gone; the icon must still explain recovery.
@@ -54,29 +60,309 @@ fn nanodoc_failure_stays_on_toolbar_until_success_and_is_scoped_to_the_document(
     h.get_by_label("NanoDoc: parsing failed");
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc parsing failed. Enhancement is unavailable. Right-click and choose Reparse current file.");
+    h.get_by_label("Parsing failed (HTTP 502); right-click to retry");
     if let Some(path) = std::env::var_os("NANOPDF_FAILURE_QA_IMAGE") {
         h.render().unwrap().save(path).unwrap();
     }
     h.state_mut().create_blank();
     h.run_steps(3);
-    assert!(h.query_by_label_contains("NanoDoc parsing failed.").is_none(), "another tab must not inherit this failure");
+    assert!(h.query_by_label_contains("Parsing failed (HTTP 502)").is_none(), "another tab must not inherit this failure");
     h.state_mut().active = Some(0);
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label_contains("NanoDoc parsing failed.");
+    h.get_by_label_contains("Parsing failed (HTTP 502)");
     assert!(h.state_mut().apply_nanodoc_result(id, &result()));
     h.run_steps(3);
-    assert!(h.query_by_label_contains("NanoDoc parsing failed.").is_none(), "success clears the persistent warning");
+    assert!(h.query_by_label_contains("Parsing failed (HTTP 502)").is_none(), "success clears the persistent warning");
     h.state_mut().mark_nanodoc_parse_failed(id);
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc: reparsing failed; previous enhancement available");
-    h.get_by_label("NanoDoc reparsing failed. Previous enhancement is still available. Right-click and choose Reparse current file.");
+    h.get_by_label("NanoDoc: parsing failed");
+    h.get_by_label("Parsing failed; previous enhancement kept, right-click to retry");
     h.state_mut().views[0].select_all();
     assert_eq!(copy(h.state_mut()).as_deref(), Some("native"));
     h.state_mut().close_tab(0);
     assert!(!h.state().nanodoc_failures.contains_key(&id));
+}
+
+#[test]
+fn nanodoc_failure_distinguishes_upload_download_auth_and_unsupported_messages() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    // 1. Real upload HTTP 502 end-to-end: must report upload failure (not parsing failure).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("mock accept: {error}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut request = Vec::new();
+        loop {
+            let mut buf = [0u8; 8192];
+            let read = socket.read(&mut buf).unwrap();
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..read]);
+            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                let length = headers.lines().find_map(|line| line.strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap_or(0);
+                if request.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        assert!(request.starts_with(b"POST "));
+        socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+
+    let mut app_upload = app("");
+    app_upload.set_option("language", "zh-hans").unwrap();
+    let previous = crate::i18n::current();
+    crate::i18n::set_current(crate::i18n::Lang::from_code("zh-hans").unwrap());
+    app_upload.close_tab(0);
+    let snapshot = app_upload.session.create_blank(200.0, 200.0, 1).unwrap().as_ref().clone();
+    app_upload.open_bytes("upload-fail.pdf", Some("/synthetic/upload-fail.pdf".into()), snapshot).unwrap();
+    app_upload.set_nanodoc_settings(NanoDocSettings { base_url, access_token: "oat_upload-fail".into() });
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app_upload);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !h.state().pending_nanodoc.is_empty() && Instant::now() < deadline {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    server.join().unwrap();
+    assert!(h.state().pending_nanodoc.is_empty());
+    let toast = h.state().toast.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
+    assert_eq!(toast, "NanoDoc：上传失败（HTTP 502）");
+    h.state_mut().toast = None;
+    h.get_by_label("NanoDoc：上传失败");
+    h.get_by_label("NanoDoc 页面增强").hover();
+    h.run_steps(90);
+    h.get_by_label("上传失败（HTTP 502），右键重试");
+    drop(h);
+
+    // 2. Real download HTTP 502 end-to-end: must report download failure.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for (index, reply) in
+            [("200 OK", br#"{"job_id":7,"status":"completed"}"#.as_slice()), ("502 Bad Gateway", b"".as_slice())].into_iter().enumerate()
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("mock accept: {error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut request = Vec::new();
+            loop {
+                let mut buf = [0u8; 8192];
+                let read = socket.read(&mut buf).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..read]);
+                if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                    let length = headers.lines().find_map(|line| line.strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            assert_eq!(request.starts_with(b"POST "), index == 0);
+            write!(socket, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.0, reply.1.len()).unwrap();
+            socket.write_all(reply.1).unwrap();
+        }
+    });
+    let mut app_dl = app("");
+    app_dl.set_option("language", "en").unwrap();
+    crate::i18n::set_current(crate::i18n::Lang::EN);
+    app_dl.close_tab(0);
+    let snapshot = app_dl.session.create_blank(200.0, 200.0, 1).unwrap().as_ref().clone();
+    app_dl.open_bytes("dl-fail.pdf", Some("/synthetic/dl-fail.pdf".into()), snapshot).unwrap();
+    app_dl.set_nanodoc_settings(NanoDocSettings { base_url, access_token: "oat_dl-fail".into() });
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app_dl);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !h.state().pending_nanodoc.is_empty() && Instant::now() < deadline {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    server.join().unwrap();
+    assert_eq!(h.state().toast.as_ref().map(|(t, _)| t.as_str()), Some("NanoDoc: Download failed (HTTP 502)"));
+    h.state_mut().toast = None;
+    h.get_by_label("NanoDoc: download failed");
+    h.get_by_label("NanoDoc page enhancement").hover();
+    h.run_steps(90);
+    h.get_by_label("Download failed (HTTP 502); right-click to retry");
+    drop(h);
+
+    // 3. Classifier & localized copy checks across all remaining failure kinds,
+    //    including HTTP 413 vs 200 MiB, result limits, and has_previous toast consistency.
+    let cases = [
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::Network,
+                message: "NanoDoc request failed; check the gateway, network and proxy".into(),
+            },
+            false,
+            "NanoDoc：上传失败",
+            "上传失败（网络异常），右键重试",
+            "NanoDoc：上传失败（网络异常）",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::Network,
+                message: "NanoDoc request failed; check the gateway, network and proxy".into(),
+            },
+            true,
+            "NanoDoc：上传失败",
+            "上传失败（网络异常），原增强可用，右键重试",
+            "NanoDoc：上传失败（网络异常）（已保留原增强）",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Preparing,
+                kind: nanodoc_client::ParseErrorKind::UploadSizeLimit,
+                message: "NanoDoc limit exceeded: PDF upload must be between 1 byte and 200 MiB".into(),
+            },
+            false,
+            "NanoDoc：文件过大",
+            "文件超过 200 MiB 上限",
+            "NanoDoc：文件超过 200 MiB 上限",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::Http(413),
+                message: "NanoDoc returned HTTP 413 Payload Too Large".into(),
+            },
+            false,
+            "NanoDoc：文件过大",
+            "文件超过服务允许大小",
+            "NanoDoc：文件超过服务允许大小",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Downloading,
+                kind: nanodoc_client::ParseErrorKind::ResultLimit("ZIP download exceeds 32 MiB"),
+                message: "NanoDoc limit exceeded: ZIP download exceeds 32 MiB".into(),
+            },
+            false,
+            "NanoDoc：内容超限",
+            "结果超限（结果包超过 32 MiB）",
+            "NanoDoc：结果超限（结果包超过 32 MiB）",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Downloading,
+                kind: nanodoc_client::ParseErrorKind::ResultLimit("result payload exceeds its byte budget"),
+                message: "NanoDoc limit exceeded: result payload exceeds its byte budget".into(),
+            },
+            true,
+            "NanoDoc：内容超限",
+            "结果超限（解析结果数据超过大小上限），原增强可用",
+            "NanoDoc：结果超限（解析结果数据超过大小上限）（已保留原增强）",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::Http(403),
+                message: "NanoDoc returned HTTP 403 Forbidden".into(),
+            },
+            false,
+            "NanoDoc：无访问权限",
+            "无访问权限，请检查账号或额度",
+            "NanoDoc：无访问权限，请检查账号或额度",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Parsing,
+                kind: nanodoc_client::ParseErrorKind::Http(401),
+                message: "NanoDoc returned HTTP 401 Unauthorized".into(),
+            },
+            false,
+            "NanoDoc：登录已失效",
+            "登录已失效，请右键退出并重新登录",
+            "NanoDoc：登录已失效，请退出后重新登录",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Parsing,
+                kind: nanodoc_client::ParseErrorKind::Timeout,
+                message: "NanoDoc job exceeded the one-hour deadline".into(),
+            },
+            false,
+            "NanoDoc：解析超时",
+            "解析超时，右键重试",
+            "NanoDoc：解析超时",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Downloading,
+                kind: nanodoc_client::ParseErrorKind::InvalidResponse,
+                message: "invalid NanoDoc result archive".into(),
+            },
+            false,
+            "NanoDoc：结果不可用",
+            "返回结果为空或无效，右键重试",
+            "NanoDoc：返回结果为空或无效",
+        ),
+    ];
+    crate::i18n::set_current(crate::i18n::Lang::from_code("zh-hans").unwrap());
+    let ctx = egui::Context::default();
+    for (error, has_previous, expected_badge, expected_hover, expected_toast) in cases {
+        let kind = NanoDocFailureKind::from_parse_error(&error);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let (_, _, label) = kind.badge(ui, has_previous);
+            assert_eq!(label, expected_badge, "{error}");
+        });
+        out.textures_delta.clear();
+        assert_eq!(kind.hover_text(has_previous), expected_hover, "{error}");
+        assert_eq!(kind.toast_text(has_previous), expected_toast, "{error}");
+    }
+
+    // 4. Encrypted document reports unsupported (no reparse hint) and clears cleanly.
+    let mut restricted = app("");
+    let rid = restricted.views[0].id;
+    restricted
+        .session
+        .apply(rid, Edit::Protect(nanopdf_engine::Protection { permissions_password: Some("owner".into()), copy: false, ..Default::default() }))
+        .unwrap();
+    let protected_bytes = restricted.session.save_bytes(rid).unwrap();
+    restricted.close_tab(0);
+    restricted.open_bytes("restricted.pdf", Some("/synthetic/restricted.pdf".into()), protected_bytes.as_ref().clone()).unwrap();
+    restricted.set_option("language", "zh-hans").unwrap();
+    restricted.set_nanodoc_settings(NanoDocSettings { base_url: "http://127.0.0.1:1".into(), access_token: "oat_encrypted".into() });
+    assert_eq!(restricted.toast.as_ref().map(|(t, _)| t.as_str()), Some("NanoDoc：不支持加密或动态表单文档"));
+    let mut hr = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| restricted);
+    hr.run_steps(2);
+    hr.get_by_label("NanoDoc：不支持此文档");
+    hr.get_by_label("NanoDoc 页面增强").hover();
+    hr.run_steps(90);
+    hr.get_by_label("不支持加密或动态表单文档");
+    crate::i18n::set_current(previous);
 }
 
 #[test]
@@ -357,7 +643,13 @@ fn nanodoc_failed_job_keeps_the_native_selection_and_clipboard() {
     let bytes = app.session.get(id).unwrap().bytes.clone();
     let (sender, receiver) = std::sync::mpsc::channel();
     app.pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
-    sender.send(Err("HTTP 503".to_owned())).unwrap();
+    sender
+        .send(Err(nanodoc_client::ParseError {
+            stage: nanodoc_client::ParseStage::Parsing,
+            kind: nanodoc_client::ParseErrorKind::Http(503),
+            message: "HTTP 503".into(),
+        }))
+        .unwrap();
     app.poll_pending_nanodoc(&egui::Context::default());
     assert!(app.pending_nanodoc.is_empty());
     assert!(app.nanodoc_layers.is_empty());
@@ -383,7 +675,13 @@ fn nanodoc_preparing_indicator_clears_after_failure_and_on_disable() {
         if disable {
             h.state_mut().set_option("nanodoc", "off").unwrap();
         } else {
-            sender.send(Err("HTTP 503".into())).unwrap();
+            sender
+                .send(Err(nanodoc_client::ParseError {
+                    stage: nanodoc_client::ParseStage::Parsing,
+                    kind: nanodoc_client::ParseErrorKind::Http(503),
+                    message: "HTTP 503".into(),
+                }))
+                .unwrap();
         }
         h.run_steps(3);
         assert!(h.state().pending_nanodoc.is_empty());
@@ -905,4 +1203,29 @@ fn nanodoc_block_copy_honours_pdf_copy_permissions() {
     out.textures_delta.clear();
     assert!(out.platform_output.commands.is_empty());
     assert!(restricted.toast.is_some());
+}
+
+#[test]
+fn nanodoc_copy_toast_and_layout_checkbox_follow_ui_language() {
+    let previous = crate::i18n::current();
+    for (code, expected_toast, expected_checkbox) in [
+        ("en", "Copied", "Show NanoDoc layout blocks"),
+        ("zh-hans", "已复制", "显示 NanoDoc 内容区域"),
+        ("zh-hant", "已複製", "顯示 NanoDoc 內容區域"),
+    ] {
+        let lang = crate::i18n::Lang::from_code(code).unwrap();
+        let mut app = app("oat_synthetic");
+        app.set_option("language", code).unwrap();
+        assert!(app.apply_nanodoc_result(app.views[0].id, &result()));
+        crate::i18n::set_current(lang);
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| assert!(app.copy_nanodoc_element(0, 0, ui.ctx())));
+        out.textures_delta.clear();
+        assert_eq!(app.toast.as_ref().map(|(text, _)| text.as_str()), Some(expected_toast), "{code}");
+
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
+        h.run_steps(2);
+        assert!(egui_kittest::kittest::Queryable::query_by_label(&h, expected_checkbox).is_some(), "{code}: missing {expected_checkbox:?}");
+    }
+    crate::i18n::set_current(previous);
 }

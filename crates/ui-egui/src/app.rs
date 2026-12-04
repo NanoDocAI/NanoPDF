@@ -15,7 +15,7 @@ mod frame;
 mod input;
 mod keys;
 mod links;
-mod nanodoc;
+pub(crate) mod nanodoc;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod nanodoc_account;
 mod prefs;

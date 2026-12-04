@@ -4,7 +4,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod client;
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::{Error, NanoDocClient, ParseJob, ParseProgress, ParseStage};
+pub use client::{Error, NanoDocClient, ParseError, ParseErrorKind, ParseJob, ParseProgress, ParseStage};
 #[cfg(not(target_arch = "wasm32"))]
 mod cache;
 #[cfg(not(target_arch = "wasm32"))]

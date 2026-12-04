@@ -36,7 +36,7 @@ pub(super) fn paint(painter: &egui::Painter, layer: &NanoDocSelection, page: usi
         painter.text(
             clip.left_bottom() + egui::vec2(8.0, -8.0),
             Align2::LEFT_BOTTOM,
-            "Overlay display limit reached; zoom in to inspect fewer boxes.",
+            tl!("Overlay display limit reached; zoom in to inspect fewer boxes."),
             egui::FontId::proportional(12.0),
             LAYOUT_COLOR,
         );

@@ -196,37 +196,27 @@ impl NanoPdfApp {
         let enabled = self.nanodoc_settings.is_enabled();
         let signed_in = self.nanodoc_account_ui.signed_in();
         let active = self.active_ids();
-        let failed = active.map(|(_, id)| id).filter(|id| self.nanodoc_parse_failed(*id));
+        let failure = active.map(|(_, id)| id).and_then(|id| self.nanodoc_failure(id)).cloned();
         let enhanced = active.is_some_and(|(index, id)| {
             self.views.get(index).is_some_and(|view| self.nanodoc_document(id).is_some_and(|layer| !layer.layout_regions(view.current).is_empty()))
         });
         let native = enabled && active.is_some() && !enhanced;
         let unsaved = native && active.is_some_and(|(index, _)| self.has_unsaved_work(index));
         let processing = enabled && active.is_some_and(|(_, id)| self.pending_nanodoc.iter().any(|job| job.id == id));
-        let tip = if failed.is_some() {
-            if enhanced {
-                tl!("NanoDoc reparsing failed. Previous enhancement is still available. Right-click and choose Reparse current file.")
-            } else {
-                tl!("NanoDoc parsing failed. Enhancement is unavailable. Right-click and choose Reparse current file.")
-            }
+        let tip: std::borrow::Cow<'_, str> = if let Some(kind) = &failure {
+            kind.hover_text(enhanced).into()
         } else if !signed_in {
-            tl!("NanoDoc: sign in for block copying")
+            tl!("NanoDoc: sign in for block copying").into()
         } else if unsaved {
-            tl!(
-                "NanoDoc is on, but this document has unsaved changes. Native selection is active. Save the file, then right-click and choose Reparse current file."
-            )
+            tl!("Unsaved changes; save, then right-click to reparse").into()
         } else if processing {
-            if enhanced {
-                tl!("NanoDoc is reparsing. Previous enhancement is still available for this page.")
-            } else {
-                tl!("NanoDoc is on. Element blocks are processing. Native selection remains available.")
-            }
+            if enhanced { tl!("Reparsing; previous enhancement kept").into() } else { tl!("NanoDoc is processing…").into() }
         } else if native {
-            tl!("NanoDoc is on, but this page has no usable enhancement. Native selection is active. Right-click and choose Reparse current file.")
+            tl!("No enhancement on this page; right-click to reparse").into()
         } else if enabled {
-            tl!("NanoDoc is on. Click to disable enhancement; right-click for account. Native selection remains available.")
+            tl!("NanoDoc is on (click to turn off, right-click for menu)").into()
         } else {
-            tl!("NanoDoc is off. Click to enable enhancement; right-click for account.")
+            tl!("NanoDoc is off (click to turn on, right-click for menu)").into()
         };
         let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(32.0), egui::Sense::click());
         let tokens = crate::theme::Tokens::get(ui.ctx());
@@ -237,12 +227,8 @@ impl NanoPdfApp {
         }
         crate::brand::image(22.0).paint_at(ui, egui::Rect::from_center_size(rect.center() + press.offset(), egui::Vec2::splat(22.0)));
         // Shape and colour both convey status; keep the main button's switch semantics.
-        let badge = if failed.is_some() {
-            Some(if enhanced {
-                ("triangle-alert", ui.visuals().warn_fg_color, tl!("NanoDoc: reparsing failed; previous enhancement available"))
-            } else {
-                ("triangle-alert", ui.visuals().error_fg_color, tl!("NanoDoc: parsing failed"))
-            })
+        let badge = if let Some(kind) = &failure {
+            Some(kind.badge(ui, enhanced))
         } else if !signed_in || !enabled {
             None
         } else if unsaved {
@@ -259,10 +245,10 @@ impl NanoPdfApp {
             ui.painter().circle_filled(badge.center(), 8.0, tokens.panel);
             crate::widgets::icons::paint(ui, badge, icon, 14.0, color);
             ui.interact(badge, response.id.with("status"), egui::Sense::hover())
-                .on_hover_text(tip)
+                .on_hover_text(tip.as_ref())
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
         }
-        let response = crate::theme::hand(response).on_hover_text(tip);
+        let response = crate::theme::hand(response).on_hover_text(tip.as_ref());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, enabled, tl!("NanoDoc page enhancement")));
         if response.clicked() {
             self.toggle_nanodoc();
@@ -273,7 +259,12 @@ impl NanoPdfApp {
         let mut reparse = false;
         response.context_menu(|ui| {
             if let Some(name) = self.nanodoc_account_ui.account.as_ref().and_then(NanoDocAccountSession::display_name) {
-                ui.label(if name == "Signed in with Google" { tl!("Signed in with Google") } else { name });
+                let label = match name {
+                    "Signed in with Google" => tl!("Signed in with Google"),
+                    "NanoDoc account" => tl!("NanoDoc account"),
+                    other => other,
+                };
+                ui.label(label);
                 ui.separator();
             }
             if self.nanodoc_account_ui.signed_in() {
@@ -460,14 +451,18 @@ impl NanoPdfApp {
     }
 
     pub(crate) fn poll_nanodoc_login(&mut self, ctx: &egui::Context) {
-        if let Some(account) = &self.nanodoc_account_ui.account
-            && let Some(error) = account.take_refresh_store_error()
-        {
-            self.notify_fmt("Couldn't update the saved NanoDoc sign-in: {e}. Page enhancement still works for this session.", &[("e", &error)]);
-        }
+        let refresh_store_error = self.nanodoc_account_ui.account.as_ref().and_then(NanoDocAccountSession::take_refresh_store_error);
         if self.nanodoc_account_ui.account.as_ref().and_then(NanoDocAccountSession::auth).is_some_and(|auth| auth.sign_in_required()) {
-            self.sign_out_nanodoc();
-            self.notify_tr("NanoDoc authorization expired. Click the NanoDoc icon to sign in again.");
+            let delete_error = self.sign_out_nanodoc_inner();
+            match delete_error.or(refresh_store_error) {
+                Some(error) => self.notify_fmt(
+                    "NanoDoc authorization expired, and the saved sign-in could not be removed: {e}. Click the NanoDoc icon to sign in again.",
+                    &[("e", &error)],
+                ),
+                None => self.notify_tr("NanoDoc authorization expired. Click the NanoDoc icon to sign in again."),
+            }
+        } else if let Some(error) = refresh_store_error {
+            self.notify_fmt("Couldn't update the saved NanoDoc sign-in: {e}. Page enhancement still works for this session.", &[("e", &error)]);
         }
         loop {
             let event = self.nanodoc_account_ui.receiver.as_ref().map(|receiver| receiver.try_recv());
@@ -514,21 +509,26 @@ impl NanoPdfApp {
         }
     }
 
-    pub(crate) fn sign_out_nanodoc(&mut self) {
+    fn sign_out_nanodoc_inner(&mut self) -> Option<String> {
         self.nanodoc_account_ui.cancel_login();
         let mut settings = self.nanodoc_settings.clone();
         settings.access_token.clear();
         self.set_nanodoc_settings(settings);
-        if let Err(error) = self.nanodoc_account_ui.delete_saved_account() {
-            self.notify_fmt("Couldn't remove the saved NanoDoc sign-in: {e}", &[("e", &error)]);
-        }
+        let delete_error = self.nanodoc_account_ui.delete_saved_account().err();
         if let Some(mut account) = self.nanodoc_account_ui.account.take() {
             // Local sign-out takes effect before the optional remote revocation; never blocks UI.
             let _ = std::thread::Builder::new().name("nanodoc-logout".into()).spawn(move || {
                 let _ = account.sign_out();
             });
         }
-        self.notify_tr("Signed out of NanoDoc. Page enhancement is off.");
+        delete_error
+    }
+
+    pub(crate) fn sign_out_nanodoc(&mut self) {
+        match self.sign_out_nanodoc_inner() {
+            Some(error) => self.notify_fmt("Signed out for this session, but couldn't remove the saved NanoDoc sign-in: {e}", &[("e", &error)]),
+            None => self.notify_tr("Signed out of NanoDoc. Page enhancement is off."),
+        }
     }
 
     fn persist_nanodoc_account(&mut self) {

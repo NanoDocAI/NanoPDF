@@ -226,7 +226,7 @@ impl DocumentCopy {
                     ctx.request_repaint();
                 }
             });
-            spawned.map_err(|error| format!("Could not start the copy worker: {error}"))?;
+            spawned.map_err(|error| crate::i18n::fmt(tl!("Could not start the copy worker: {error}"), &[("error", &error.to_string())]))?;
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -263,7 +263,7 @@ struct PendingOpen {
 struct PendingNanoDoc {
     id: DocId,
     bytes: std::sync::Arc<Vec<u8>>,
-    receiver: std::sync::mpsc::Receiver<Result<nanodoc_client::CachedParse, String>>,
+    receiver: std::sync::mpsc::Receiver<Result<nanodoc_client::CachedParse, nanodoc_client::ParseError>>,
     progress: nanodoc_client::ParseProgress,
     retrying: bool,
 }
@@ -275,7 +275,7 @@ pub struct NanoPdfApp {
     /// NanoDoc OCR layers, populated only when an API key is configured.
     nanodoc_layers: std::collections::HashMap<DocId, std::sync::Arc<nanopdf_engine::nanodoc::NanoDocSelection>>,
     /// Snapshot-bound failures; weak references never keep old PDF bytes alive after edits.
-    nanodoc_failures: std::collections::HashMap<DocId, std::sync::Weak<Vec<u8>>>,
+    nanodoc_failures: std::collections::HashMap<DocId, app::nanodoc::NanoDocFailure>,
     nanodoc_settings: nanodoc_client::NanoDocSettings,
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_account_ui: app::nanodoc_account::AccountUi,

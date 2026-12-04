@@ -96,7 +96,7 @@ pub fn show(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(egui::RichText::new("NanoDoc resources").font(theme::semibold(15.0)));
+                                ui.label(egui::RichText::new(tl!("NanoDoc resources")).font(theme::semibold(15.0)));
                                 ui.label(
                                     egui::RichText::new(tl!("NanoDoc service documentation and the upstream open-source community."))
                                         .color(t.text_muted),

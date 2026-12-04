@@ -368,6 +368,12 @@ impl NanoPdfApp {
         if source.dirty {
             return;
         }
+        if source.security_summary().is_some() || source.xfa.is_some() {
+            let kind = super::nanodoc::NanoDocFailureKind::UnsupportedDocument;
+            self.notify(kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
+            return;
+        }
         let bytes = source.bytes.clone();
         self.nanodoc_failures.remove(&id);
         let job = match self.session.nanodoc_job(id, settings) {
@@ -385,9 +391,10 @@ impl NanoPdfApp {
                     force,
                 )
             }
-            Err(error) => {
-                self.mark_nanodoc_parse_failed(id);
-                self.notify(error);
+            Err(_) => {
+                let kind = super::nanodoc::NanoDocFailureKind::Stage(super::nanodoc::NanoDocFailureStage::Preparing);
+                self.notify(kind.toast_text(false));
+                self.mark_nanodoc_failed(id, kind);
                 return;
             }
         };
@@ -396,11 +403,12 @@ impl NanoPdfApp {
         let progress = nanodoc_client::ParseProgress::default();
         let worker_progress = progress.clone();
         let spawned = std::thread::Builder::new().name("nanodoc-parse".to_owned()).spawn(move || {
-            let _ = sender.send(job.run_cached_with_progress(worker_progress));
+            let _ = sender.send(job.run_cached_detailed_with_progress(worker_progress));
         });
-        if let Err(error) = spawned {
-            self.mark_nanodoc_parse_failed(id);
-            self.notify_fmt("NanoDoc optimization unavailable: {e}", &[("e", &error.to_string())]);
+        if spawned.is_err() {
+            let kind = super::nanodoc::NanoDocFailureKind::Stopped;
+            self.notify(kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
             return;
         }
         self.pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress, retrying });
@@ -438,7 +446,7 @@ impl NanoPdfApp {
             match job.receiver.try_recv() {
                 Ok(Ok(result)) => {
                     self.nanodoc_cache_sources.insert(job.id, result.source);
-                    if !self.apply_nanodoc_result(job.id, &result.result) {
+                    if let Err(selection_failure) = self.apply_nanodoc_result_detailed(job.id, &result.result) {
                         let retry = result.source != "uploaded" && !job.retrying;
                         if retry {
                             // The processing stage describes recovery; do not leave the
@@ -454,20 +462,27 @@ impl NanoPdfApp {
                             self.start_nanodoc_parse_attempt(job.id, false, true);
                             continue;
                         }
-                        self.mark_nanodoc_parse_failed(job.id);
+                        let kind = selection_failure
+                            .map(super::nanodoc::NanoDocFailureKind::from_selection_failure)
+                            .unwrap_or(super::nanodoc::NanoDocFailureKind::UnusableResult(None));
+                        self.mark_nanodoc_failed(job.id, kind);
                     }
                     if let Some(warning) = result.warning {
                         self.notify(warning);
                     }
                 }
                 Ok(Err(error)) => {
-                    self.mark_nanodoc_parse_failed(job.id);
-                    self.notify_fmt("NanoDoc optimization unavailable: {e}", &[("e", &error)]);
+                    let has_previous = self.nanodoc_document(job.id).is_some();
+                    let kind = super::nanodoc::NanoDocFailureKind::from_parse_error(&error);
+                    self.notify(kind.toast_text(has_previous));
+                    self.mark_nanodoc_failed(job.id, kind);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => waiting.push(job),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.mark_nanodoc_parse_failed(job.id);
-                    self.notify_tr("NanoDoc parsing stopped. Please reparse the current file.");
+                    let has_previous = self.nanodoc_document(job.id).is_some();
+                    let kind = super::nanodoc::NanoDocFailureKind::Stopped;
+                    self.notify(kind.toast_text(has_previous));
+                    self.mark_nanodoc_failed(job.id, kind);
                 }
             }
         }

@@ -193,6 +193,18 @@ fn signing_out_removes_the_saved_account_but_a_store_failure_keeps_this_session_
     assert!(!app.nanodoc_account_ui.signed_in());
     assert!(store.saved_account().is_none());
     assert!(app.set_option("nanodoc", "on").is_err());
+    assert_eq!(app.toast.as_ref().map(|(t, _)| t.as_str()), Some("Signed out of NanoDoc. Page enhancement is off."));
+
+    let delete_failing =
+        MemoryCredentialStore { secret: MemoryCredentialStore::with_account(saved_account(true)).secret, fail_save: false, fail_delete: true };
+    let mut app_delete_fail = test_app();
+    app_delete_fail.restore_nanodoc_account(Arc::new(delete_failing)).unwrap();
+    app_delete_fail.set_option("nanodoc", "logout").unwrap();
+    assert!(!app_delete_fail.nanodoc_account_ui.signed_in());
+    assert_eq!(
+        app_delete_fail.toast.as_ref().map(|(t, _)| t.as_str()),
+        Some("Signed out for this session, but couldn't remove the saved NanoDoc sign-in: synthetic credential deletion failure")
+    );
 
     let failing = MemoryCredentialStore { fail_save: true, ..Default::default() };
     let account = NanoDocAccountSession::from_saved(saved_account(true)).unwrap();
@@ -397,7 +409,7 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc is on. Click to disable enhancement; right-click for account. Native selection remains available.");
+    h.get_by_label("NanoDoc is on (click to turn off, right-click for menu)");
 
     // Reparsing is visible even when the current enhancement remains usable.
     let (reparse_sender, receiver) = mpsc::channel();
@@ -408,7 +420,7 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     h.get_by_label("NanoDoc: block copying available");
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc is reparsing. Previous enhancement is still available for this page.");
+    h.get_by_label("Reparsing; previous enhancement kept");
     h.state_mut().pending_nanodoc.clear();
     drop(reparse_sender);
 
@@ -421,7 +433,7 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     // The overlay itself also exposes the explanation without stealing button clicks.
     h.get_by_label("NanoDoc: unsaved changes").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc is on, but this document has unsaved changes. Native selection is active. Save the file, then right-click and choose Reparse current file.");
+    h.get_by_label("Unsaved changes; save, then right-click to reparse");
     if let Some(path) = std::env::var_os("NANOPDF_NATIVE_TOOLTIP_QA_IMAGE") {
         h.render().unwrap().save(path).unwrap();
     }
@@ -432,9 +444,7 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     h.get_by_label("NanoDoc: enhancement unavailable");
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label(
-        "NanoDoc is on, but this page has no usable enhancement. Native selection is active. Right-click and choose Reparse current file.",
-    );
+    h.get_by_label("No enhancement on this page; right-click to reparse");
 
     let (sender, receiver) = mpsc::channel();
     h.state_mut().pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress: Default::default(), retrying: false });
@@ -442,7 +452,7 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     h.get_by_label("NanoDoc: enhancement processing");
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc is on. Element blocks are processing. Native selection remains available.");
+    h.get_by_label("NanoDoc is processing…");
     if let Some(path) = std::env::var_os("NANOPDF_NATIVE_TOOLTIP_QA_IMAGE") {
         h.render().unwrap().save(std::path::Path::new(&path).with_extension("processing.png")).unwrap();
     }
@@ -453,7 +463,7 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc is on. Click to disable enhancement; right-click for account. Native selection remains available.");
+    h.get_by_label("NanoDoc is on (click to turn off, right-click for menu)");
 
     h.state_mut().views[0].go_to_page(1);
     h.run_steps(3);
@@ -464,16 +474,14 @@ fn toolbar_explains_native_selection_after_edits_and_for_uncovered_pages() {
     }
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label(
-        "NanoDoc is on, but this page has no usable enhancement. Native selection is active. Right-click and choose Reparse current file.",
-    );
+    h.get_by_label("No enhancement on this page; right-click to reparse");
     h.state_mut().set_option("nanodoc", "off").unwrap();
     h.run_steps(3);
     assert!(h.query_by_label("NanoDoc: enhancement off").is_none());
     assert!(h.query_by_label("NanoDoc: enhancement unavailable").is_none());
     h.get_by_label("NanoDoc page enhancement").hover();
     h.run_steps(90);
-    h.get_by_label("NanoDoc is off. Click to enable enhancement; right-click for account.");
+    h.get_by_label("NanoDoc is off (click to turn on, right-click for menu)");
     h.get_by_label("NanoDoc page enhancement").click();
     h.run_steps(3);
     assert!(h.state().nanodoc_settings.is_enabled());

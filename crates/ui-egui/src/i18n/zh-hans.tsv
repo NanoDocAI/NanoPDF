@@ -2584,8 +2584,8 @@ animation effects	Off	关
 
 # Native NanoDoc account and enhancement switch.
 	NanoDoc page enhancement	NanoDoc 页面增强
-	NanoDoc is on. Click to disable enhancement; right-click for account. Native selection remains available.	NanoDoc 已开启。点击关闭增强；右键管理账号。原生划词始终可用。
-	NanoDoc is off. Click to enable enhancement; right-click for account.	NanoDoc 已关闭。点击开启增强；右键管理账号。
+	NanoDoc is on (click to turn off, right-click for menu)	NanoDoc 已开启（点击关闭，右键菜单）
+	NanoDoc is off (click to turn on, right-click for menu)	NanoDoc 已关闭（点击开启，右键菜单）
 	Sign out of NanoDoc	退出 NanoDoc 登录
 	Sign in with WeChat	通过微信登录
 	Sign in to NanoDoc	登录 NanoDoc
@@ -2593,6 +2593,7 @@ animation effects	Off	关
 	Your NanoDoc sign-in is stored only in NanoPDF's local data folder. Click the NanoDoc icon again to disable enhancement. Native selection remains available.	登录状态仅保存在 NanoPDF 的本地数据目录中。再次点击 NanoDoc 图标即可关闭增强。原生划词始终可用。
 	Couldn't update the saved NanoDoc sign-in: {e}. Page enhancement still works for this session.	无法更新已保存的 NanoDoc 登录状态：{e}。页面增强在本次会话中仍可使用。
 	Couldn't remove the saved NanoDoc sign-in: {e}	无法删除已保存的 NanoDoc 登录状态：{e}
+	Signed out for this session, but couldn't remove the saved NanoDoc sign-in: {e}	已退出当前会话，但无法删除已保存的 NanoDoc 登录状态：{e}
 	Could not start NanoDoc login. Please try again.	无法启动 NanoDoc 登录，请重试。
 	NanoDoc login stopped. Refresh to try again.	NanoDoc 登录已停止，请刷新后重试。
 	Signed in to NanoDoc. Page enhancement is on.	已登录 NanoDoc，页面增强已开启。
@@ -2608,13 +2609,42 @@ animation effects	Off	关
 	Waiting for browser authorization…	正在等待浏览器授权…
 	Signed in with Google	已通过 Google 登录
 	NanoDoc authorization expired. Click the NanoDoc icon to sign in again.	NanoDoc 授权已失效，请点击 NanoDoc 图标重新登录。
+	NanoDoc authorization expired, and the saved sign-in could not be removed: {e}. Click the NanoDoc icon to sign in again.	NanoDoc 授权已失效，且无法清除已保存的登录状态：{e}。请点击 NanoDoc 图标重新登录。
 	Continue sign-in in your web browser	请在网页浏览器中继续登录
 	Open browser again	重新打开浏览器
 	Reparse current file (creates a new task)	重新解析当前文件（会创建新任务）
-	NanoDoc parsing failed. Enhancement is unavailable. Right-click and choose Reparse current file.	NanoDoc 解析失败，增强暂不可用。请右键点击图标，选择“重新解析当前文件”。
-	NanoDoc reparsing failed. Previous enhancement is still available. Right-click and choose Reparse current file.	NanoDoc 重新解析失败，原有增强仍可用。请右键点击图标，选择“重新解析当前文件”。
-	NanoDoc parsing stopped. Please reparse the current file.	NanoDoc 解析已中断，请重新解析当前文件。
+	Enable NanoDoc enhancement first.	请先开启 NanoDoc 增强。
+	Open a PDF first.	请先打开 PDF 文档。
+	The current PDF is unavailable.	当前 PDF 文档不可用。
 	Save the current file before reparsing with NanoDoc.	请先保存当前文件，再使用 NanoDoc 重新解析。
+	Encrypted or dynamic form PDFs are not supported	不支持加密或动态表单文档
+	File exceeds the 200 MiB limit	文件超过 200 MiB 上限
+	File exceeds the server's upload limit	文件超过服务允许大小
+	Access denied; check account or quota	无访问权限，请检查账号或额度
+	Sign-in expired	登录已失效
+	Upload failed (network error)	上传失败（网络异常）
+	Download failed (network error)	结果下载失败（网络异常）
+	Parsing failed (network error)	解析失败（网络异常）
+	Upload failed (HTTP {code})	上传失败（HTTP {code}）
+	Download failed (HTTP {code})	结果下载失败（HTTP {code}）
+	Parsing failed (HTTP {code})	解析失败（HTTP {code}）
+	Parsing timed out	解析超时
+	Could not prepare task	准备增强失败
+	Upload failed	上传失败
+	Download failed	结果下载失败
+	Parsing failed	解析失败
+	Results unusable ({reason})	结果不可用（{reason}）
+	Empty or invalid results	返回结果为空或无效
+	Results exceed limits ({reason})	结果超限（{reason}）
+	Processing stopped	处理已中断
+	{msg}; previous enhancement kept. Sign out and sign in again	{msg}，原增强可用，请退出后重新登录
+	{msg}; right-click to sign out and re-sign in	{msg}，请右键退出并重新登录
+	{msg}; previous enhancement kept, right-click to retry	{msg}，原增强可用，右键重试
+	{msg}; previous enhancement kept	{msg}，原增强可用
+	{msg}; right-click to retry	{msg}，右键重试
+	NanoDoc: {msg}; sign out and sign in again	NanoDoc：{msg}，请退出后重新登录
+	NanoDoc: {msg} (previous enhancement kept)	NanoDoc：{msg}（已保留原增强）
+	NanoDoc: {msg}	NanoDoc：{msg}
 	Clear NanoDoc cached results	清理 NanoDoc 解析缓存
 	NanoDoc cache cleanup could not start	无法启动 NanoDoc 缓存清理
 	NanoDoc cached results cleared; task receipts retained	已清理 NanoDoc 解析缓存，任务记录已保留
@@ -2623,15 +2653,24 @@ animation effects	Off	关
 	NanoDoc: uploading…	NanoDoc：正在上传…
 	NanoDoc: parsing…	NanoDoc：正在解析…
 	NanoDoc: downloading results…	NanoDoc：正在下载解析结果…
-	NanoDoc is on, but this document has unsaved changes. Native selection is active. Save the file, then right-click and choose Reparse current file.	NanoDoc 已开启，但文档有未保存的修改，当前页使用原生选字。请先保存，再右键点击图标，选择“重新解析当前文件”。
-	NanoDoc is on. Element blocks are processing. Native selection remains available.	NanoDoc 已开启，正在解析内容。原生划词始终可用。
-	NanoDoc is on, but this page has no usable enhancement. Native selection is active. Right-click and choose Reparse current file.	NanoDoc 已开启，但当前页没有可用的增强结果，正在使用原生选字。可右键点击图标，选择“重新解析当前文件”。
-	NanoDoc is reparsing. Previous enhancement is still available for this page.	NanoDoc 正在重新解析，当前页原有的增强结果仍可使用。
+	Unsaved changes; save, then right-click to reparse	有未保存修改，保存后右键重新解析
+	NanoDoc is processing…	NanoDoc 正在处理…
+	No enhancement on this page; right-click to reparse	当前页暂无增强，右键可重新解析
+	Reparsing; previous enhancement kept	正在重新解析（原增强仍可用）
 	NanoDoc: unsaved changes	NanoDoc：有未保存的修改
 	NanoDoc: enhancement processing	NanoDoc：增强处理中
 	NanoDoc: enhancement unavailable	NanoDoc：增强不可用
+	NanoDoc: unsupported	NanoDoc：不支持此文档
+	NanoDoc: file too large	NanoDoc：文件过大
+	NanoDoc: access denied	NanoDoc：无访问权限
+	NanoDoc: sign-in expired	NanoDoc：登录已失效
+	NanoDoc: upload failed	NanoDoc：上传失败
+	NanoDoc: download failed	NanoDoc：下载失败
+	NanoDoc: timed out	NanoDoc：解析超时
+	NanoDoc: invalid results	NanoDoc：结果不可用
+	NanoDoc: size limit exceeded	NanoDoc：内容超限
+	NanoDoc: stopped	NanoDoc：已中断
 	NanoDoc: parsing failed	NanoDoc：解析失败
-	NanoDoc: reparsing failed; previous enhancement available	NanoDoc：重新解析失败，原有增强仍可用
 
 # Classified NanoDoc block preparation failures.
 	NanoDoc data error: {reason}. Existing reading data is retained.	NanoDoc 数据有误：{reason}。保留现有阅读数据。
@@ -2639,7 +2678,7 @@ animation effects	Off	关
 	NanoDoc computation limit exceeded: {reason}. Existing reading data is retained.	NanoDoc 计算工作量超限：{reason}。保留现有阅读数据。
 	NanoDoc memory limit exceeded: {reason}. Existing reading data is retained.	NanoDoc 内存超限：{reason}。保留现有阅读数据。
 	PDF page geometry error: {reason}. Existing reading data is retained.	PDF 页面几何异常：{reason}。保留现有阅读数据。
-	missing result.json	缺少 result.json
+	missing result.json	结果不完整
 	no usable page-linked text or layout	没有可关联页码的有效文字或布局
 	unsupported per-location rotation	不支持块级旋转数据
 	invalid page rotation	页面旋转数据无效
@@ -2658,6 +2697,14 @@ animation effects	Off	关
 	32 MiB of element data	解析内容数据上限为 32 MiB
 	32 MiB per document	每份文档上限为 32 MiB
 	64 MiB per session	当前会话上限为 64 MiB
+	ZIP download exceeds 32 MiB	结果包超过 32 MiB
+	ZIP contains too many entries	结果包内文件过多
+	ZIP size overflow	结果包体积异常
+	ZIP expands beyond the uncompressed budget	结果解压后超过大小上限
+	result payload exceeds its byte budget	解析结果数据超过大小上限
+	HTTP response exceeds its byte budget	服务返回数据超过大小上限
+	ZIP entry count or volume format is not supported	结果包条目超限或格式不支持
+	ZIP directory offset overflow	结果包目录索引异常
 	Show NanoDoc layout blocks	显示 NanoDoc 内容区域
 	NanoDoc layout blocks were hidden for PDF editing.	已关闭 NanoDoc 内容区域显示，以便编辑 PDF。
 	NanoDoc: block copying available	NanoDoc：可复制完整内容
@@ -2686,3 +2733,16 @@ animation effects	Off	关
 	Couldn't restore the saved NanoDoc sign-in: {e}. Sign in again to continue.	无法恢复已保存的 NanoDoc 登录状态：{e}。请重新登录后继续。
 	the NanoDoc service has changed; the previous saved sign-in was cleared	NanoDoc 服务环境已变更，原登录状态已清除
 	the NanoDoc service has changed, but the previous saved sign-in could not be removed	NanoDoc 服务环境已变更，但无法清除原来保存的登录信息
+
+# Copy and NanoDoc prompts.
+	Copied	已复制
+	Text is still loading; copy again when it is ready	文本仍在加载中，请稍后再试复制
+	Could not start the copy worker: {error}	无法启动复制任务：{error}
+	Overlay display limit reached; zoom in to inspect fewer boxes.	已达区域框显示上限；请放大视图以减少显示数量。
+	NanoDoc account	NanoDoc 账号
+	NanoDoc resources	NanoDoc 资源
+	NanoDoc service documentation and the upstream open-source community.	NanoDoc 服务文档与上游开源社区。
+	NanoPDF updates	NanoPDF 更新
+	Updates are not configured for this NanoPDF build. It will not download or install upstream releases.	当前 NanoPDF 构建未配置更新功能，不会下载或安装上游发行版。
+	NanoDoc website	NanoDoc 官网
+	Retry	重试

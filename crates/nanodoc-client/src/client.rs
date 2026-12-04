@@ -21,9 +21,11 @@ pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(3600);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 
+pub(crate) const UPLOAD_SIZE_LIMIT: &str = "PDF upload must be between 1 byte and 200 MiB";
+
 pub(crate) fn validate_upload_size(size: usize) -> Result<(), Error> {
     if size == 0 || size > MAX_UPLOAD {
-        return Err(Error::Limit("PDF upload must be between 1 byte and 200 MiB"));
+        return Err(Error::Limit(UPLOAD_SIZE_LIMIT));
     }
     Ok(())
 }
@@ -95,6 +97,62 @@ pub enum Error {
     #[error("NanoDoc authorization is no longer valid; sign in again")]
     OAuthInvalidGrant,
 }
+
+/// Structured parse failure classification preserved across cache and worker boundaries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseErrorKind {
+    UploadSizeLimit,
+    ResultLimit(&'static str),
+    Http(u16),
+    Network,
+    Timeout,
+    AuthExpired,
+    JobFailed,
+    InvalidResponse,
+    Configuration(&'static str),
+    Io,
+    Runtime,
+    Cache,
+    WorkerPanicked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub stage: ParseStage,
+    pub kind: ParseErrorKind,
+    pub message: String,
+}
+
+impl ParseError {
+    pub fn from_client(stage: ParseStage, error: &Error, message: impl Into<String>) -> Self {
+        let kind = match error {
+            Error::Limit(reason) if *reason == UPLOAD_SIZE_LIMIT => ParseErrorKind::UploadSizeLimit,
+            Error::Limit(reason) => ParseErrorKind::ResultLimit(reason),
+            Error::Http(status) => ParseErrorKind::Http(status.as_u16()),
+            Error::Request(_) => ParseErrorKind::Network,
+            Error::Timeout => ParseErrorKind::Timeout,
+            Error::OAuthExpired | Error::OAuthDenied | Error::OAuthInvalidGrant => ParseErrorKind::AuthExpired,
+            Error::JobFailed => ParseErrorKind::JobFailed,
+            Error::Json | Error::Archive(_) | Error::EmptyResult | Error::MissingJobId | Error::Protocol(_) => ParseErrorKind::InvalidResponse,
+            Error::Configuration(reason) | Error::Login(reason) => ParseErrorKind::Configuration(reason),
+            Error::Io(_) => ParseErrorKind::Io,
+            Error::Runtime(_) => ParseErrorKind::Runtime,
+        };
+        Self { stage, kind, message: message.into() }
+    }
+
+    pub fn cache(message: impl Into<String>) -> Self {
+        Self { stage: ParseStage::Preparing, kind: ParseErrorKind::Cache, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
@@ -186,6 +244,10 @@ impl NanoDocClient {
 
     pub(crate) fn preparing(&self) {
         self.progress.set(ParseStage::Preparing);
+    }
+
+    pub fn stage(&self) -> ParseStage {
+        self.progress.stage()
     }
 
     pub(crate) fn task_is_unusable(&self, error: &Error) -> bool {
