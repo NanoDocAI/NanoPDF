@@ -13,12 +13,16 @@ pub(crate) const MAX_CELLS: usize = 32_768;
 const MAX_RTF_COLUMNS: usize = 63;
 // One physical width in both rich formats: 450 pt / 600 CSS px.
 const TABLE_WIDTH_TWIPS: usize = 9000;
+pub(crate) mod math;
 mod tables;
+pub use math::RichSegment;
 
 /// Owned selected content in reading order, without any unselected source text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipboardFragment {
     Text(String),
+    /// Mixed text and LaTeX math segments (used for NanoDoc formulas and inline-math blocks).
+    Rich(Vec<RichSegment>),
     /// Rows and cells in selection order. Empty cells supplied by the caller stay empty.
     Table(Vec<Vec<String>>),
     /// Rectangular logical grid; covered slots are empty and rich formats retain merges.
@@ -59,7 +63,7 @@ pub struct ClipboardTableSpan {
 impl ClipboardFragment {
     fn table_rows(&self) -> Option<&[Vec<String>]> {
         match self {
-            Self::Text(_) => None,
+            Self::Text(_) | Self::Rich(_) => None,
             Self::Table(rows) | Self::SpannedTable { rows, .. } => Some(rows),
             Self::StructuredTable(table) => Some(&table.rows),
         }
@@ -83,6 +87,10 @@ impl ClipboardFragment {
     fn has_text(&self) -> bool {
         match self {
             Self::Text(text) => !text.is_empty(),
+            Self::Rich(segments) => segments.iter().any(|segment| match segment {
+                RichSegment::Text(text) => !text.is_empty(),
+                RichSegment::Math { latex, .. } => !latex.trim().is_empty(),
+            }),
             Self::Table(rows) | Self::SpannedTable { rows, .. } | Self::StructuredTable(ClipboardTable { rows, .. }) => {
                 rows.len() > 1 || rows.iter().any(|row| row.len() > 1 || row.iter().any(|cell| !cell.is_empty()))
             }
@@ -92,6 +100,12 @@ impl ClipboardFragment {
     fn text_bytes(&self) -> usize {
         match self {
             Self::Text(text) => text.len(),
+            Self::Rich(segments) => segments.iter().fold(0usize, |bytes, segment| {
+                bytes.saturating_add(match segment {
+                    RichSegment::Text(text) => text.len(),
+                    RichSegment::Math { latex, .. } => latex.len(),
+                })
+            }),
             Self::Table(rows) | Self::SpannedTable { rows, .. } | Self::StructuredTable(ClipboardTable { rows, .. }) => {
                 rows.iter().fold(rows.len().saturating_sub(1), |bytes, row| {
                     row.iter().fold(bytes.saturating_add(row.len().saturating_sub(1)), |bytes, cell| bytes.saturating_add(cell.len()))
@@ -395,9 +409,14 @@ fn serialize_text(fragments: &[ClipboardFragment], limit: usize, quoted: bool) -
         }
         match fragment {
             ClipboardFragment::Text(text) => out.field(text, quoted)?,
+            ClipboardFragment::Rich(segments) => {
+                let text = math::segments_to_plain_text(segments);
+                out.field(&text, quoted)?;
+            }
             ClipboardFragment::Table(rows)
             | ClipboardFragment::SpannedTable { rows, .. }
             | ClipboardFragment::StructuredTable(ClipboardTable { rows, .. }) => {
+                let convert_math = matches!(fragment, ClipboardFragment::StructuredTable(_));
                 for (index, row) in rows.iter().enumerate() {
                     if index > 0 {
                         out.push("\n")?;
@@ -406,13 +425,36 @@ fn serialize_text(fragments: &[ClipboardFragment], limit: usize, quoted: bool) -
                         if column > 0 {
                             out.push("\t")?;
                         }
-                        out.field(cell, quoted)?;
+                        if convert_math && math::has_inline_math(cell) {
+                            let converted = math::segments_to_plain_text(&math::split_inline_math(cell));
+                            out.field(&converted, quoted)?;
+                        } else {
+                            out.field(cell, quoted)?;
+                        }
                     }
                 }
             }
         }
     }
     Ok(out.text)
+}
+
+fn serialize_rich_html(out: &mut Output, segments: &[RichSegment], in_cell: bool, source: bool) -> Result<(), ClipboardError> {
+    for segment in segments {
+        match segment {
+            RichSegment::Text(text) => out.html(text, in_cell)?,
+            RichSegment::Math { latex, display } => {
+                if source && let Some(equation) = math::to_html_equation(latex, *display, true) {
+                    out.push(&equation)?;
+                } else if !source && let Some(rich) = math::to_rich_html(latex, in_cell) {
+                    out.push(&rich)?;
+                } else {
+                    out.html(&math::to_unicode(latex), in_cell)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn serialize_html(fragments: &[ClipboardFragment], limit: usize, source: bool) -> Result<String, ClipboardError> {
@@ -428,9 +470,20 @@ fn serialize_html(fragments: &[ClipboardFragment], limit: usize, source: bool) -
                 out.html(text, false)?;
                 out.push("</p>")?;
             }
+            ClipboardFragment::Rich(segments) => {
+                let standalone_display = matches!(segments.as_slice(), [RichSegment::Math { display: true, .. }]);
+                if !source {
+                    out.push(if standalone_display { "<p>" } else { "<p style=\"white-space:pre-wrap\">" })?;
+                }
+                serialize_rich_html(&mut out, segments, false, source)?;
+                if !source {
+                    out.push("</p>")?;
+                }
+            }
             ClipboardFragment::Table(rows)
             | ClipboardFragment::SpannedTable { rows, .. }
             | ClipboardFragment::StructuredTable(ClipboardTable { rows, .. }) => {
+                let convert_math = matches!(fragment, ClipboardFragment::StructuredTable(_));
                 out.push(&format!(
                     "<table style=\"white-space:pre-wrap;table-layout:fixed;mso-table-layout-alt:fixed;width:{}pt\" width=\"{}\"><colgroup>",
                     TABLE_WIDTH_TWIPS / 20,
@@ -453,7 +506,12 @@ fn serialize_html(fragments: &[ClipboardFragment], limit: usize, source: bool) -
                             continue;
                         }
                         out.table_column("td", column, &boundaries, span)?;
-                        out.html(cell, true)?;
+                        if convert_math && math::has_inline_math(cell) {
+                            let segments = math::split_inline_math(cell);
+                            serialize_rich_html(&mut out, &segments, true, source)?;
+                        } else {
+                            out.html(cell, true)?;
+                        }
                         out.push("</td>")?;
                     }
                     out.push("</tr>")?;
@@ -481,9 +539,14 @@ fn serialize_rtf(fragments: &[ClipboardFragment], limit: usize) -> Result<String
                 out.push("\\pard ")?;
                 rtf_text(&mut out, text, false)?;
             }
+            ClipboardFragment::Rich(segments) => {
+                out.push("\\pard ")?;
+                serialize_rich_rtf(&mut out, segments, false)?;
+            }
             ClipboardFragment::Table(rows)
             | ClipboardFragment::SpannedTable { rows, .. }
             | ClipboardFragment::StructuredTable(ClipboardTable { rows, .. }) => {
+                let convert_math = matches!(fragment, ClipboardFragment::StructuredTable(_));
                 let columns = rows.iter().map(Vec::len).max().unwrap_or_default();
                 if columns == 0 || columns > MAX_RTF_COLUMNS || rows.iter().any(Vec::is_empty) {
                     return Err(ClipboardError::RtfTableShape);
@@ -508,7 +571,12 @@ fn serialize_rtf(fragments: &[ClipboardFragment], limit: usize) -> Result<String
                     }
                     for cell in row {
                         out.push("\\pard\\intbl ")?;
-                        rtf_text(&mut out, cell, true)?;
+                        if convert_math && math::has_inline_math(cell) {
+                            let segments = math::split_inline_math(cell);
+                            serialize_rich_rtf(&mut out, &segments, true)?;
+                        } else {
+                            rtf_text(&mut out, cell, true)?;
+                        }
                         out.push("\\cell ")?;
                     }
                     out.push("\\row}\n")?;
@@ -523,6 +591,22 @@ fn serialize_rtf(fragments: &[ClipboardFragment], limit: usize) -> Result<String
 }
 
 /// RTF uses signed UTF-16 code units, including surrogate pairs, with one fallback byte.
+fn serialize_rich_rtf(out: &mut Output, segments: &[RichSegment], in_cell: bool) -> Result<(), ClipboardError> {
+    for segment in segments {
+        match segment {
+            RichSegment::Text(text) => rtf_text(out, text, in_cell)?,
+            RichSegment::Math { latex, .. } => {
+                if let Some(rich) = math::to_rtf_text(latex, in_cell) {
+                    out.push(&rich)?;
+                } else {
+                    rtf_text(out, &math::to_unicode(latex), in_cell)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rtf_text(out: &mut Output, text: &str, in_cell: bool) -> Result<(), ClipboardError> {
     for ch in text.chars() {
         match ch {

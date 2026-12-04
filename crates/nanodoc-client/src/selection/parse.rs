@@ -141,7 +141,7 @@ impl Parser {
             }
             return Ok(out);
         }
-        for key in ["text", "content", "lines", "text_lines", "children"] {
+        for key in ["text", "content", "latex", "lines", "text_lines", "children"] {
             if let Some(child) = value.get(key) {
                 let text = self.content(child, depth.saturating_add(1))?;
                 if !text.trim().is_empty() {
@@ -436,6 +436,7 @@ mod tests {
         for (payload, expected) in [
             (json!({"text":"整段 😀"}), "整段 😀"),
             (json!({"content":"content"}), "content"),
+            (json!({"latex":r"\frac{a}{b}"}), r"\frac{a}{b}"),
             (json!({"lines":[{"text":"first"},{"text":"second"}]}), "first\nsecond"),
         ] {
             let mut item = json!({"type":"paragraph","locations":[{"page":1,"box":[1,2,90,40]}]});

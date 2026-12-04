@@ -137,7 +137,7 @@ fn copy_label(block: &NanoDocLayoutRegion) -> &'static str {
     match block.kind.to_ascii_lowercase().as_str() {
         "table" => tl!("Copy entire table"),
         "paragraph" | "text" => tl!("Copy entire paragraph"),
-        "formula" | "equation" => tl!("Copy entire formula"),
+        "formula" | "equation" | "display_formula" | "inline_formula" | "interline_equation" | "isolated_formula" => tl!("Copy entire formula"),
         "title" | "heading" => tl!("Copy entire heading"),
         "list" => tl!("Copy entire list"),
         "figure" | "image" => tl!("Copy entire figure"),

@@ -183,6 +183,14 @@ impl NanoDocSelection {
         if block.text.trim().is_empty() {
             return Err(crate::clipboard::ClipboardError::EmptySelection);
         }
+        if crate::clipboard::math::is_formula_kind(&block.kind) {
+            let segments = crate::clipboard::math::normalize_formula_block(&block.text);
+            return Ok(vec![crate::clipboard::ClipboardFragment::Rich(segments)]);
+        }
+        if crate::clipboard::math::has_inline_math(&block.text) {
+            let segments = crate::clipboard::math::split_inline_math(&block.text);
+            return Ok(vec![crate::clipboard::ClipboardFragment::Rich(segments)]);
+        }
         Ok(vec![crate::clipboard::ClipboardFragment::Text(block.text.to_string())])
     }
     pub fn table_count(&self) -> usize {
