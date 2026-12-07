@@ -462,7 +462,7 @@ fn nanodoc_cache_tools_reuse_reopened_and_restarted_files_and_confine_cache_path
     assert!(restarted.call("nanodoc_cache", &json!({"action":"status","path":"ignored"})).is_err());
     let cleared = call(&mut restarted, "nanodoc_cache", json!({"action":"clear"}));
     assert_eq!(cleared["results"], 0);
-    assert_eq!(cleared["task_receipts"], 1);
+    assert_eq!(cleared["task_receipts"], 0);
     call(&mut restarted, "nanodoc_clear", json!({"doc":doc}));
     assert_eq!(call(&mut restarted, "nanodoc_select", json!({"doc":doc,"page":1})), before);
     let requests: Vec<_> = gateway.requests.try_iter().collect();

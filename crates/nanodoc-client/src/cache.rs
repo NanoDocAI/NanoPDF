@@ -313,19 +313,27 @@ impl NanoDocCache {
         Ok(())
     }
 
-    /// Clear completed result payloads, preserving receipts for task recovery.
+    /// Clear completed results and task receipts.
     /// Busy tasks are retained and reported; no remote request is sent.
     pub fn clear(&self) -> Result<usize, String> {
-        let entries = self.entries.lock().map_err(|_| "NanoDoc cache state is unavailable")?;
-        for slot in entries.values() {
-            if let Ok(mut entry) = slot.try_lock() {
-                entry.result = None;
-                entry.bytes = 0;
+        let mut busy = 0usize;
+        {
+            let entries = self.entries.lock().map_err(|_| "NanoDoc cache state is unavailable")?;
+            for slot in entries.values() {
+                if let Ok(mut entry) = slot.try_lock() {
+                    entry.result = None;
+                    entry.bytes = 0;
+                    entry.job_id = None;
+                } else if self.directory.is_none() {
+                    busy = busy.saturating_add(1);
+                }
             }
         }
-        drop(entries);
+        if self.directory.is_none() {
+            return Ok(busy);
+        }
         self.discard_obsolete()?;
-        self.evict(0)
+        self.clear_disk()
     }
 
     pub fn status(&self) -> Result<serde_json::Value, String> {
@@ -382,6 +390,33 @@ impl NanoDocCache {
             files.push((path.clone(), metadata, ext.to_owned()));
         }
         Ok(files)
+    }
+
+    fn clear_disk(&self) -> Result<usize, String> {
+        let mut keys = BTreeMap::<String, (bool, bool)>::new();
+        for (path, _, ext) in self.files()? {
+            let Some(key) = path.file_stem().and_then(|name| name.to_str()) else { continue };
+            let entry = keys.entry(key.to_owned()).or_default();
+            if ext == "json" {
+                entry.0 = true;
+            } else if ext == "job" {
+                entry.1 = true;
+            }
+        }
+        let mut busy = 0usize;
+        for (key, (has_result, has_receipt)) in keys {
+            let Some(_guard) = self.try_file_lock(&key)? else {
+                busy = busy.saturating_add(1);
+                continue;
+            };
+            if has_result {
+                self.remove(&key, "json")?;
+            }
+            if has_receipt {
+                self.remove(&key, "job")?;
+            }
+        }
+        Ok(busy)
     }
 
     fn evict(&self, budget: u64) -> Result<usize, String> {
@@ -620,14 +655,17 @@ mod tests {
         let size = status["bytes"].as_u64().unwrap();
         cache.evict(size * 2 / 3).unwrap();
         assert!(!directory.join(format!("{}.json", keys[0])).exists(), "oldest payload is evicted first");
+        assert!(directory.join(format!("{}.job", keys[0])).exists(), "eviction keeps receipts");
         assert!(directory.join(format!("{}.json", keys[2])).exists());
         let guard = cache.lock(&keys[2]).unwrap();
         assert!(cache.clear().unwrap() >= 1);
         assert!(directory.join(format!("{}.json", keys[2])).exists(), "active shard must survive clear");
+        assert!(directory.join(format!("{}.job", keys[2])).exists(), "active shard receipt must survive clear");
+        assert!(!directory.join(format!("{}.job", keys[0])).exists(), "evicted key receipt must be removed by clear");
         drop(guard);
         assert_eq!(cache.clear().unwrap(), 0);
         assert_eq!(cache.status().unwrap()["results"], 0);
-        assert_eq!(cache.status().unwrap()["task_receipts"], 3);
+        assert_eq!(cache.status().unwrap()["task_receipts"], 0);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

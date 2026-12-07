@@ -2729,8 +2729,8 @@ animation effects	Off	關
 	Save the current file before reparsing with NanoDoc.	請先儲存目前檔案，再使用 NanoDoc 重新解析。
 	Clear NanoDoc cached results	清理 NanoDoc 解析快取
 	NanoDoc cache cleanup could not start	無法啟動 NanoDoc 快取清理
-	NanoDoc cached results cleared; task receipts retained	已清理 NanoDoc 解析快取，任務記錄已保留
-	NanoDoc cached results cleared; busy tasks and task receipts retained	已清理 NanoDoc 解析快取，進行中的任務與任務記錄已保留
+	NanoDoc cached results and task receipts cleared	已清理 NanoDoc 解析快取與任務記錄
+	NanoDoc cached results and task receipts cleared; busy tasks retained	已清理 NanoDoc 解析快取與任務記錄，進行中的任務已保留
 	Open the NanoDoc website	開啟 NanoDoc 官網
 	Opening the NanoDoc website…	正在開啟 NanoDoc 官網…
 	Couldn't open the NanoDoc website. Please try again.	無法開啟 NanoDoc 官網，請重試。

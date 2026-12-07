@@ -433,8 +433,8 @@ impl NanoPdfApp {
                 Ok(result) => {
                     self.nanodoc_cache_action = None;
                     match result {
-                        Ok(0) => self.notify_tr("NanoDoc cached results cleared; task receipts retained"),
-                        Ok(_) => self.notify_tr("NanoDoc cached results cleared; busy tasks and task receipts retained"),
+                        Ok(0) => self.notify_tr("NanoDoc cached results and task receipts cleared"),
+                        Ok(_) => self.notify_tr("NanoDoc cached results and task receipts cleared; busy tasks retained"),
                         Err(error) => self.notify(error),
                     }
                 }

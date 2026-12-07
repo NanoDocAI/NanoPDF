@@ -2650,8 +2650,8 @@ animation effects	Off	关
 	NanoDoc: {msg}	NanoDoc：{msg}
 	Clear NanoDoc cached results	清理 NanoDoc 解析缓存
 	NanoDoc cache cleanup could not start	无法启动 NanoDoc 缓存清理
-	NanoDoc cached results cleared; task receipts retained	已清理 NanoDoc 解析缓存，任务记录已保留
-	NanoDoc cached results cleared; busy tasks and task receipts retained	已清理 NanoDoc 解析缓存，进行中的任务和任务记录已保留
+	NanoDoc cached results and task receipts cleared	已清理 NanoDoc 解析缓存和任务记录
+	NanoDoc cached results and task receipts cleared; busy tasks retained	已清理 NanoDoc 解析缓存和任务记录，进行中的任务已保留
 	NanoDoc: preparing enhancement…	NanoDoc：正在准备增强…
 	NanoDoc: uploading…	NanoDoc：正在上传…
 	NanoDoc: parsing…	NanoDoc：正在解析…

@@ -41,8 +41,10 @@ account scope and gateway. Login and refresh-token persistence are separate.
 Block results use bounded memory/disk storage, keyed worker locks and OS
 file locks. Concurrent tabs/processes share one request. Renamed/reopened identical
 snapshots reuse results; account/gateway/content changes use separate entries.
-Clearing completed block results retains current block-task receipts, so the
-existing task can be downloaded again. Explicit reparse creates a new task.
+Budget eviction of completed block results retains current block-task receipts, so the
+existing task can be downloaded again. Clearing the cache removes both completed results
+and task receipts (retaining active tasks), so reopening creates a new task; explicit
+reparse also creates a new task.
 Missing/failed jobs and rejected results receive bounded recovery; transient errors
 retain resumable receipts. CLI `--root` confines all cache access.
 
