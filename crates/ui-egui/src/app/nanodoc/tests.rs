@@ -329,6 +329,61 @@ fn nanodoc_failure_distinguishes_upload_download_auth_and_unsupported_messages()
             "返回结果为空或无效，右键重试",
             "NanoDoc：返回结果为空或无效",
         ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::InvalidDocument,
+                message: "NanoDoc rejected the document as malformed or unsupported".into(),
+            },
+            false,
+            "NanoDoc：文档格式有误",
+            "抱歉，您的文档格式似乎有误",
+            "NanoDoc：抱歉，您的文档格式似乎有误",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::InvalidDocument,
+                message: "NanoDoc rejected the document as malformed or unsupported".into(),
+            },
+            true,
+            "NanoDoc：文档格式有误",
+            "抱歉，您的文档格式似乎有误，原增强可用",
+            "NanoDoc：抱歉，您的文档格式似乎有误（已保留原增强）",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::Http(400),
+                message: "NanoDoc returned HTTP 400 Bad Request".into(),
+            },
+            false,
+            "NanoDoc：文档格式有误",
+            "抱歉，您的文档格式似乎有误",
+            "NanoDoc：抱歉，您的文档格式似乎有误",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::EncryptedDocument,
+                message: "NanoDoc cannot process encrypted or password-protected documents".into(),
+            },
+            false,
+            "NanoDoc：文档已加密",
+            "文档已加密或设置了密码",
+            "NanoDoc：文档已加密或设置了密码",
+        ),
+        (
+            nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Uploading,
+                kind: nanodoc_client::ParseErrorKind::RateLimited,
+                message: "NanoDoc upload limit or rate limit reached; try again later".into(),
+            },
+            false,
+            "NanoDoc：上传次数受限",
+            "已达到上传次数上限，请稍后再试，右键重试",
+            "NanoDoc：已达到上传次数上限，请稍后再试",
+        ),
     ];
     crate::i18n::set_current(crate::i18n::Lang::from_code("zh-hans").unwrap());
     let ctx = egui::Context::default();
@@ -362,6 +417,67 @@ fn nanodoc_failure_distinguishes_upload_download_auth_and_unsupported_messages()
     hr.get_by_label("NanoDoc 页面增强").hover();
     hr.run_steps(90);
     hr.get_by_label("不支持加密或动态表单文档");
+    drop(hr);
+
+    // 5. Real upload HTTP 400 INVALID_REQUEST end-to-end: shows web-aligned invalid document prompt.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("mock accept: {error}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut request = Vec::new();
+        loop {
+            let mut buf = [0u8; 8192];
+            let read = socket.read(&mut buf).unwrap();
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..read]);
+            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                let length = headers.lines().find_map(|line| line.strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap_or(0);
+                if request.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        assert!(request.starts_with(b"POST "));
+        let body = br#"{"error":{"code":"INVALID_REQUEST","message":"The uploaded file 'bad.pdf' is not a valid PDF."}}"#;
+        write!(socket, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
+            .unwrap();
+        socket.write_all(body).unwrap();
+    });
+    let mut app_invalid = app("");
+    app_invalid.set_option("language", "zh-hans").unwrap();
+    crate::i18n::set_current(crate::i18n::Lang::from_code("zh-hans").unwrap());
+    app_invalid.close_tab(0);
+    let snapshot = app_invalid.session.create_blank(200.0, 200.0, 1).unwrap().as_ref().clone();
+    app_invalid.open_bytes("bad.pdf", Some("/synthetic/bad.pdf".into()), snapshot).unwrap();
+    app_invalid.set_nanodoc_settings(NanoDocSettings { base_url, access_token: "oat_bad-doc".into() });
+    let mut hi = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app_invalid);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !hi.state().pending_nanodoc.is_empty() && Instant::now() < deadline {
+        hi.run_steps(2);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    server.join().unwrap();
+    assert_eq!(hi.state().toast.as_ref().map(|(t, _)| t.as_str()), Some("NanoDoc：抱歉，您的文档格式似乎有误"));
+    hi.state_mut().toast = None;
+    hi.get_by_label("NanoDoc：文档格式有误");
+    hi.get_by_label("NanoDoc 页面增强").hover();
+    hi.run_steps(90);
+    hi.get_by_label("抱歉，您的文档格式似乎有误");
     crate::i18n::set_current(previous);
 }
 

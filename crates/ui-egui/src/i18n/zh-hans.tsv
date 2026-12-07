@@ -2618,6 +2618,9 @@ animation effects	Off	关
 	The current PDF is unavailable.	当前 PDF 文档不可用。
 	Save the current file before reparsing with NanoDoc.	请先保存当前文件，再使用 NanoDoc 重新解析。
 	Encrypted or dynamic form PDFs are not supported	不支持加密或动态表单文档
+	Sorry, your document format appears to be invalid	抱歉，您的文档格式似乎有误
+	Document is encrypted or password-protected	文档已加密或设置了密码
+	Upload limit reached; try again later	已达到上传次数上限，请稍后再试
 	File exceeds the 200 MiB limit	文件超过 200 MiB 上限
 	File exceeds the server's upload limit	文件超过服务允许大小
 	Access denied; check account or quota	无访问权限，请检查账号或额度
@@ -2666,6 +2669,9 @@ animation effects	Off	关
 	“{name}” changed on disk and was reloaded.	“{name}”内容已更改并自动重新加载。
 	Saved “{name}”. File content changed; right-click NanoDoc to reparse.	已保存“{name}”。文件内容已更改，右键 NanoDoc 可重新解析。
 	NanoDoc: unsupported	NanoDoc：不支持此文档
+	NanoDoc: invalid document	NanoDoc：文档格式有误
+	NanoDoc: encrypted document	NanoDoc：文档已加密
+	NanoDoc: upload limit reached	NanoDoc：上传次数受限
 	NanoDoc: file too large	NanoDoc：文件过大
 	NanoDoc: access denied	NanoDoc：无访问权限
 	NanoDoc: sign-in expired	NanoDoc：登录已失效

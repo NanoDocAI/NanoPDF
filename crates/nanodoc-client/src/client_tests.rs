@@ -338,3 +338,53 @@ fn desktop_auth_never_sends_credentials_to_a_different_deployment() {
     assert!(NanoDocClient::new_with_auth("https://account.example.test/nanodoc/", auth).is_ok());
     assert!(NanoDocClient::new("https://account.example.test/nanodoc", crate::OAUTH_SESSION_BEARER).is_err());
 }
+
+#[test]
+fn web_upload_error_codes_classify_without_echoing_server_messages() {
+    let server = Server::new(vec![
+        response(
+            "400 Bad Request",
+            "Content-Type: application/json\r\n",
+            serde_json::json!({"error":{"code":"INVALID_REQUEST","message":TEST_KEY}}).to_string().as_bytes(),
+        ),
+        response(
+            "400 Bad Request",
+            "Content-Type: application/json\r\n",
+            serde_json::json!({"error":{"code":"ENCRYPTED_DOCUMENT","message":TEST_KEY}}).to_string().as_bytes(),
+        ),
+        response(
+            "429 Too Many Requests",
+            "Content-Type: application/json\r\n",
+            serde_json::json!({"error":{"code":"RATE_LIMITED","message":TEST_KEY}}).to_string().as_bytes(),
+        ),
+        response(
+            "400 Bad Request",
+            "Content-Type: application/json\r\n",
+            serde_json::json!({"error":{"code":TEST_KEY,"message":TEST_KEY}}).to_string().as_bytes(),
+        ),
+        response("400 Bad Request", "", TEST_KEY.as_bytes()),
+    ]);
+    let client = server.client();
+    let cache = crate::NanoDocCache::default();
+
+    let invalid = cache.parse_detailed(&client, snapshot(), "bad.pdf", "account", false).err().unwrap();
+    assert_eq!(invalid.stage, ParseStage::Uploading);
+    assert_eq!(invalid.kind, ParseErrorKind::InvalidDocument);
+    assert!(!invalid.message.contains(TEST_KEY));
+
+    let encrypted = cache.parse_detailed(&client, snapshot(), "enc.pdf", "account", false).err().unwrap();
+    assert_eq!(encrypted.stage, ParseStage::Uploading);
+    assert_eq!(encrypted.kind, ParseErrorKind::EncryptedDocument);
+    assert!(!encrypted.message.contains(TEST_KEY));
+
+    let rate_limited = cache.parse_detailed(&client, snapshot(), "rate.pdf", "account", false).err().unwrap();
+    assert_eq!(rate_limited.stage, ParseStage::Uploading);
+    assert_eq!(rate_limited.kind, ParseErrorKind::RateLimited);
+    assert!(!rate_limited.message.contains(TEST_KEY));
+
+    for filename in ["unknown-code.pdf", "non-json.pdf"] {
+        let error = client.parse_snapshot_blocking(snapshot(), filename).unwrap_err();
+        assert!(matches!(error, Error::Http(status) if status.as_u16() == 400), "{error:?}");
+        assert!(!format!("{error} {error:?}").contains(TEST_KEY));
+    }
+}

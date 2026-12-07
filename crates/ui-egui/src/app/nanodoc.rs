@@ -25,6 +25,9 @@ impl From<nanodoc_client::ParseStage> for NanoDocFailureStage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NanoDocFailureKind {
     UnsupportedDocument,
+    InvalidDocument,
+    EncryptedDocument,
+    RateLimited,
     FileTooLarge,
     ServerFileTooLarge,
     AccessDenied,
@@ -55,9 +58,13 @@ impl NanoDocFailureKind {
         match error.kind {
             ParseErrorKind::UploadSizeLimit => Self::FileTooLarge,
             ParseErrorKind::ResultLimit(reason) => Self::ResultLimitExceeded(reason),
+            ParseErrorKind::InvalidDocument => Self::InvalidDocument,
+            ParseErrorKind::EncryptedDocument => Self::EncryptedDocument,
+            ParseErrorKind::RateLimited | ParseErrorKind::Http(429) => Self::RateLimited,
             ParseErrorKind::Http(413) => Self::ServerFileTooLarge,
             ParseErrorKind::Http(403) => Self::AccessDenied,
             ParseErrorKind::Http(401) | ParseErrorKind::AuthExpired => Self::AuthExpired,
+            ParseErrorKind::Http(400) if remote_stage == NanoDocFailureStage::Uploading => Self::InvalidDocument,
             ParseErrorKind::Http(code) => Self::Http(remote_stage, code),
             ParseErrorKind::Network => Self::Network(remote_stage),
             ParseErrorKind::Timeout => Self::Timeout,
@@ -87,6 +94,8 @@ impl NanoDocFailureKind {
         !matches!(
             self,
             Self::UnsupportedDocument
+                | Self::InvalidDocument
+                | Self::EncryptedDocument
                 | Self::FileTooLarge
                 | Self::ServerFileTooLarge
                 | Self::AccessDenied
@@ -101,6 +110,9 @@ impl NanoDocFailureKind {
         let fmt_reason = |template: &str, reason: &str| crate::i18n::fmt(tl!(template), &[("reason", tl!(reason))]);
         match self {
             Self::UnsupportedDocument => tl!("Encrypted or dynamic form PDFs are not supported").to_owned(),
+            Self::InvalidDocument => tl!("Sorry, your document format appears to be invalid").to_owned(),
+            Self::EncryptedDocument => tl!("Document is encrypted or password-protected").to_owned(),
+            Self::RateLimited => tl!("Upload limit reached; try again later").to_owned(),
             Self::FileTooLarge => tl!("File exceeds the 200 MiB limit").to_owned(),
             Self::ServerFileTooLarge => tl!("File exceeds the server's upload limit").to_owned(),
             Self::AccessDenied => tl!("Access denied; check account or quota").to_owned(),
@@ -128,6 +140,9 @@ impl NanoDocFailureKind {
         let color = if enhanced { ui.visuals().warn_fg_color } else { ui.visuals().error_fg_color };
         match self {
             Self::UnsupportedDocument => ("circle-help", ui.visuals().warn_fg_color, tl!("NanoDoc: unsupported")),
+            Self::InvalidDocument => ("triangle-alert", color, tl!("NanoDoc: invalid document")),
+            Self::EncryptedDocument => ("circle-help", ui.visuals().warn_fg_color, tl!("NanoDoc: encrypted document")),
+            Self::RateLimited => ("triangle-alert", color, tl!("NanoDoc: upload limit reached")),
             Self::FileTooLarge | Self::ServerFileTooLarge => ("triangle-alert", ui.visuals().warn_fg_color, tl!("NanoDoc: file too large")),
             Self::AccessDenied => ("triangle-alert", color, tl!("NanoDoc: access denied")),
             Self::AuthExpired => ("triangle-alert", color, tl!("NanoDoc: sign-in expired")),

@@ -1247,6 +1247,12 @@ fn chinese_catalogs_cover_nanodoc_and_copy_prompts() {
             "Updates are not configured for this NanoPDF build. It will not download or install upstream releases.",
             "NanoDoc website",
             "Retry",
+            "Sorry, your document format appears to be invalid",
+            "Document is encrypted or password-protected",
+            "Upload limit reached; try again later",
+            "NanoDoc: invalid document",
+            "NanoDoc: encrypted document",
+            "NanoDoc: upload limit reached",
         ] {
             let translated = tr(lang, source);
             assert_ne!(translated, source, "{code}: untranslated {source:?}");

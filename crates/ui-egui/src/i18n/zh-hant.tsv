@@ -2593,6 +2593,9 @@ animation effects	Off	關
 	File content changed; right-click NanoDoc to reparse	檔案內容已變更，右鍵 NanoDoc 可重新解析
 	Reparsing; previous enhancement kept	正在重新解析（原增強仍可用）
 	Encrypted or dynamic form PDFs are not supported	不支援加密或動態表單文件
+	Sorry, your document format appears to be invalid	抱歉，您的文件格式似乎有誤
+	Document is encrypted or password-protected	文件已加密或設有密碼
+	Upload limit reached; try again later	已達到上傳次數上限，請稍後再試
 	File exceeds the 200 MiB limit	檔案超過 200 MiB 上限
 	File exceeds the server's upload limit	檔案超過服務允許大小
 	Access denied; check account or quota	無存取權限，請檢查帳號或額度
@@ -2627,6 +2630,9 @@ animation effects	Off	關
 	“{name}” changed on disk and was reloaded.	「{name}」內容已變更並自動重新載入。
 	Saved “{name}”. File content changed; right-click NanoDoc to reparse.	已儲存「{name}」。檔案內容已變更，右鍵 NanoDoc 可重新解析。
 	NanoDoc: unsupported	NanoDoc：不支援此文件
+	NanoDoc: invalid document	NanoDoc：文件格式有誤
+	NanoDoc: encrypted document	NanoDoc：文件已加密
+	NanoDoc: upload limit reached	NanoDoc：上傳次數受限
 	NanoDoc: file too large	NanoDoc：檔案過大
 	NanoDoc: access denied	NanoDoc：無存取權限
 	NanoDoc: sign-in expired	NanoDoc：登入已失效
