@@ -13,17 +13,17 @@ const MAX_LABELS: usize = 500;
 const BUTTON_SIZE: f32 = 28.0;
 const BUTTON_GAP: f32 = 4.0;
 
-pub(super) fn paint(painter: &egui::Painter, layer: &NanoDocSelection, page: usize, xf: &PageXform) {
+pub(super) fn paint(painter: &egui::Painter, layer: &NanoDocSelection, page: usize, xf: &PageXform, hovered: Option<(usize, usize)>) {
     let clip = painter.clip_rect().intersect(xf.rect);
     if !clip.is_positive() {
         return;
     }
     let painter = painter.with_clip_rect(clip);
-    let mut visible = layer.layout_regions(page).iter().filter(|block| xf.view_rect(block.rect).intersects(clip));
-    for (index, block) in visible.by_ref().take(MAX_VISIBLE_BOXES).enumerate() {
+    let mut visible = layer.layout_regions(page).iter().enumerate().filter(|(_, block)| xf.view_rect(block.rect).intersects(clip));
+    for (index, (region, block)) in visible.by_ref().take(MAX_VISIBLE_BOXES).enumerate() {
         let points = screen_quad(xf, block.quad);
         painter.add(egui::Shape::closed_line(points.to_vec(), Stroke::new(1.5, LAYOUT_COLOR)));
-        if index < MAX_LABELS {
+        if index < MAX_LABELS && hovered != Some((page, region)) {
             let bounds = Rect::from_points(&points).intersect(clip);
             let label = format!("{} {}", block.order.saturating_add(1), block.kind);
             let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), Color32::WHITE);
@@ -106,6 +106,7 @@ pub(super) fn hover(
     let p = pointer.filter(|p| clip.contains(*p))?;
     if let Some((old_page, region)) = previous.filter(|(old_page, _)| *old_page == page)
         && let Some(block) = layer.layout_regions(old_page).get(region)
+        && layer.can_copy_element(block.element)
         && button_rect(block, xf, clip).is_some_and(|rect| rect.expand(BUTTON_GAP).contains(p))
     {
         return Some(region);
@@ -167,7 +168,15 @@ fn release_inside(block: &NanoDocLayoutRegion, xf: &PageXform, clip: Rect, point
     pointer.is_some_and(|point| button_rect(block, xf, clip).is_some_and(|rect| rect.contains(point)))
 }
 
-pub(super) fn paint_hover(ui: &mut egui::Ui, layer: &NanoDocSelection, page: usize, xf: &PageXform, hovered: Option<(usize, usize)>, can_copy: bool) {
+pub(super) fn paint_hover(
+    ui: &mut egui::Ui,
+    layer: &NanoDocSelection,
+    page: usize,
+    xf: &PageXform,
+    hovered: Option<(usize, usize)>,
+    can_copy: bool,
+    show_layout: bool,
+) {
     let Some((active_page, region)) = hovered else { return };
     let Some(anchor) = layer.layout_regions(active_page).get(region) else { return };
     let clip = ui.clip_rect().intersect(xf.rect);
@@ -191,7 +200,8 @@ pub(super) fn paint_hover(ui: &mut egui::Ui, layer: &NanoDocSelection, page: usi
     let block = anchor;
     let points = screen_quad(xf, block.quad);
     let bounds = Rect::from_points(&points);
-    let mut label = egui::text::LayoutJob::simple(block.kind.clone(), egui::FontId::proportional(11.0), Color32::WHITE, f32::INFINITY);
+    let text = if show_layout { format!("{} {}", block.order.saturating_add(1), block.kind) } else { block.kind.clone() };
+    let mut label = egui::text::LayoutJob::simple(text, egui::FontId::proportional(11.0), Color32::WHITE, f32::INFINITY);
     label.wrap = egui::text::TextWrapping { max_width: (clip.width() - 6.0).max(1.0), max_rows: 1, break_anywhere: true, ..Default::default() };
     let galley = painter.layout_job(label);
     let size = (galley.size() + egui::vec2(6.0, 4.0)).min(clip.size());
@@ -202,9 +212,10 @@ pub(super) fn paint_hover(ui: &mut egui::Ui, layer: &NanoDocSelection, page: usi
     painter.galley(at + egui::vec2(3.0, 2.0), galley, Color32::WHITE);
     // Block geometry stays clipped to the paper; the button uses the reading viewport.
     let button_clip = ui.clip_rect();
-    if let Some(rect) = button_rect(block, xf, button_clip) {
-        let enabled = can_copy && layer.can_copy_element(anchor.element);
-        ui.painter().rect_filled(rect, 4, if enabled { LAYOUT_COLOR } else { Color32::GRAY });
+    if layer.can_copy_element(anchor.element)
+        && let Some(rect) = button_rect(block, xf, button_clip)
+    {
+        ui.painter().rect_filled(rect, 4, if can_copy { LAYOUT_COLOR } else { Color32::GRAY });
         // Existing licensed Lucide asset, painted without allocating an input widget.
         let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(button_clip));
         icon_ui.set_clip_rect(button_clip);
@@ -273,7 +284,7 @@ mod tests {
         let xf = PageXform { rect: Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(400.)), rot: 0., pw: 200., ph: 200. };
         for hovered in [Some((0, 0)), Some((0, 1)), Some((1, 0))] {
             for (page, expected) in [(0, 2), (1, 1), (2, 0)] {
-                let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint_hover(ui, &layer, page, &xf, hovered, true));
+                let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint_hover(ui, &layer, page, &xf, hovered, true, false));
                 output.textures_delta.clear();
                 let blocks: Vec<_> = output
                     .shapes
@@ -395,7 +406,7 @@ mod tests {
         let layer = layer();
         let xf = PageXform { rect: Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(400.)), rot: 0., pw: 200., ph: 200. };
         for hovered in [None, Some((0, 0))] {
-            let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint_hover(ui, &layer, 0, &xf, hovered, true));
+            let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint_hover(ui, &layer, 0, &xf, hovered, true, false));
             output.textures_delta.clear();
             let labels: Vec<_> =
                 output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "paragraph")).collect();
@@ -424,7 +435,7 @@ mod tests {
         };
         let layer = NanoDocSelection::prepare(session.get(id).unwrap(), parsed).unwrap();
         let xf = PageXform { rect: Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(100., 100.)), rot: 0., pw: 100., ph: 100. };
-        let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint(ui.painter(), &layer, 0, &xf));
+        let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint(ui.painter(), &layer, 0, &xf, None));
         output.textures_delta.clear();
         let paths: Vec<_> = output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Path(_))).collect();
         assert_eq!(paths.len(), MAX_VISIBLE_BOXES);
@@ -443,5 +454,67 @@ mod tests {
         for clip in [Rect::NOTHING, Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20., 200.))] {
             assert!(button_rect(&layer.layout_regions(0)[0], &xf, clip).is_none());
         }
+    }
+    #[test]
+    fn non_copyable_block_hides_copy_button_and_does_not_retain_button_hover() {
+        let mut session = Session::new();
+        let bytes = session.create_blank(200., 200., 1).unwrap();
+        let id = session.open("non-copyable.pdf", None, bytes, None).unwrap();
+        let layer = NanoDocSelection::from_result(
+            session.get(id).unwrap(),
+            &ParseResult {
+                markdown: String::new(),
+                result_json: Some(serde_json::json!({"items":[
+                    {"type":"figure","locations":[{"page":1,"box":[20,40,120,100]}]}
+                ]})),
+            },
+        )
+        .unwrap();
+        let block = &layer.layout_regions(0)[0];
+        assert!(!layer.can_copy_element(block.element));
+        let xf = PageXform { rect: Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(400.)), rot: 0., pw: 200., ph: 200. };
+        let button = button_rect(block, &xf, xf.rect).unwrap();
+
+        let mut output = egui::Context::default().run_ui(Default::default(), |ui| paint_hover(ui, &layer, 0, &xf, Some((0, 0)), true, false));
+        output.textures_delta.clear();
+        let copy_buttons: Vec<_> = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(
+                    &shape.shape,
+                    egui::Shape::Rect(rect) if (rect.rect.size() - egui::Vec2::splat(BUTTON_SIZE)).length() < 0.01
+                )
+            })
+            .collect();
+        assert!(copy_buttons.is_empty(), "non-copyable block must not paint a copy button");
+        assert!(
+            output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "figure")),
+            "hovering a non-copyable block still displays its type badge"
+        );
+        assert!(hit(&layer, 0, &xf, xf.rect, Some((0, 0)), button.center()).is_none());
+        assert_eq!(hover(&layer, 0, &xf, xf.rect, Some(button.center()), Some((0, 0))), None);
+    }
+    #[test]
+    fn layout_overlay_skips_hovered_label_and_hover_displays_numbered_label() {
+        let layer = table_layer();
+        let xf = PageXform { rect: Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(400.)), rot: 0., pw: 200., ph: 200. };
+        let mut output = egui::Context::default().run_ui(Default::default(), |ui| {
+            paint(ui.painter(), &layer, 0, &xf, Some((0, 0)));
+            paint_hover(ui, &layer, 0, &xf, Some((0, 0)), true, true);
+        });
+        output.textures_delta.clear();
+        let labels: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels.iter().filter(|text| text.as_str() == "1 table").count(), 1, "hovered region shows '1 table' once: {labels:?}");
+        assert_eq!(labels.iter().filter(|text| text.as_str() == "2 table").count(), 1, "sibling region keeps '2 table': {labels:?}");
+        assert_eq!(labels.iter().filter(|text| text.as_str() == "4 table").count(), 1, "unrelated region keeps '4 table': {labels:?}");
+        assert!(!labels.iter().any(|text| text.as_str() == "table"), "no duplicate unnumbered hover label: {labels:?}");
     }
 }

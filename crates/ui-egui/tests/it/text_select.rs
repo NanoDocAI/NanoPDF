@@ -1827,3 +1827,62 @@ fn nanodoc_whole_table_hover_highlights_all_copy_parts_on_the_first_frame() {
     h.run_steps(1);
     assert!(!h.output().shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Path(path) if path.fill == fill)));
 }
+
+#[test]
+fn nanodoc_layout_overlay_and_hover_labels_do_not_overlap() {
+    let (mut h, _) = harness(|app| {
+        app.set_option("zoom", "100").unwrap();
+        app.set_nanodoc_settings(nanodoc_client::NanoDocSettings { access_token: "oat_ui-synthetic".into(), ..Default::default() });
+        assert!(app.apply_nanodoc_result(
+            app.views[0].id,
+            &nanodoc_client::ParseResult {
+                markdown: String::new(),
+                result_json: Some(serde_json::json!({"items":[
+                    {"type":"paragraph","text":"First block","locations":[{"page":1,"box":[10,30,280,80]}]},
+                    {"type":"figure","locations":[{"page":1,"box":[10,110,280,160]}]}
+                ]})),
+            }
+        ));
+        app.set_option("nanodoc-overlay", "on").unwrap();
+    });
+    let label_texts = |h: &Harness<'_, NanoPdfApp>| -> Vec<(String, egui::Rect)> {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if matches!(text.galley.text(), "1 paragraph" | "2 figure" | "paragraph" | "figure") => {
+                    Some((text.galley.text().to_owned(), shape.shape.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    h.hover_at(egui::pos2(0.0, 0.0));
+    h.run_steps(1);
+    let initial = label_texts(&h);
+    assert_eq!(initial.iter().filter(|(t, _)| t == "1 paragraph").count(), 1);
+    assert_eq!(initial.iter().filter(|(t, _)| t == "2 figure").count(), 1);
+    assert!(initial.iter().all(|(t, _)| t == "1 paragraph" || t == "2 figure"));
+
+    let xf = h.state().views[0].page_xform(0).unwrap();
+    h.hover_at(xf.norm_to_screen(0.5, 55. / 200.));
+    h.run_steps(1);
+    let hovered_first = label_texts(&h);
+    assert_eq!(hovered_first.iter().filter(|(t, _)| t == "1 paragraph").count(), 1, "got: {hovered_first:?}");
+    assert_eq!(hovered_first.iter().filter(|(t, _)| t == "2 figure").count(), 1, "got: {hovered_first:?}");
+    assert!(!hovered_first.iter().any(|(t, _)| t == "paragraph" || t == "figure"), "got: {hovered_first:?}");
+
+    h.hover_at(xf.norm_to_screen(0.5, 135. / 200.));
+    h.run_steps(1);
+    let hovered_second = label_texts(&h);
+    assert_eq!(hovered_second.iter().filter(|(t, _)| t == "1 paragraph").count(), 1, "got: {hovered_second:?}");
+    assert_eq!(hovered_second.iter().filter(|(t, _)| t == "2 figure").count(), 1, "got: {hovered_second:?}");
+    assert!(!hovered_second.iter().any(|(t, _)| t == "paragraph" || t == "figure"), "got: {hovered_second:?}");
+
+    h.state_mut().set_option("nanodoc-overlay", "off").unwrap();
+    h.run_steps(1);
+    let hover_only = label_texts(&h);
+    assert_eq!(hover_only.iter().filter(|(t, _)| t == "figure").count(), 1, "got: {hover_only:?}");
+    assert!(!hover_only.iter().any(|(t, _)| t == "1 paragraph" || t == "2 figure"), "got: {hover_only:?}");
+}

@@ -2405,11 +2405,6 @@ fn draw_page(ui: &mut egui::Ui, view: &mut DocView, frame: &mut PageFrame<'_>, i
     }
     text_layer(ui, view, frame, &slot, &input);
     page_overlays(ui, view, frame, &slot, &input);
-    if let Some(layer) = frame.env.nanodoc
-        && frame.env.nanodoc_overlay
-    {
-        nanodoc_overlay::paint(ui.painter(), layer, i, &xf);
-    }
 }
 
 /// The link under `p` on `page`: the hand, and where a click goes. Only the Select tool follows
@@ -2615,14 +2610,18 @@ fn draw_pages(
     // Paint the shared copy scope after every page has routed its input. This also keeps all
     // parts visible during a button press on a later page and hides them during native drags.
     let captured = view.nanodoc_hover.is_some_and(|(page, _)| matches!(view.router.owner(page), Some(crate::page_router::Owner::NanoDocCopy { .. })));
-    if env.unobstructed
-        && !view.selection_drag
-        && !view.press_cancelled
-        && (!ptr.any_down || captured)
-        && let Some(layer) = env.nanodoc
-    {
-        for &(page, xf) in &view.screen_xforms {
-            nanodoc_overlay::paint_hover(ui, layer, page, &xf, view.nanodoc_hover, env.can_copy);
+    let show_hover = env.unobstructed && !view.selection_drag && !view.press_cancelled && (!ptr.any_down || captured);
+    if let Some(layer) = env.nanodoc {
+        let hover_label = show_hover.then_some(view.nanodoc_hover).flatten();
+        if env.nanodoc_overlay {
+            for &(page, xf) in &view.screen_xforms {
+                nanodoc_overlay::paint(ui.painter(), layer, page, &xf, hover_label);
+            }
+        }
+        if show_hover {
+            for &(page, xf) in &view.screen_xforms {
+                nanodoc_overlay::paint_hover(ui, layer, page, &xf, view.nanodoc_hover, env.can_copy, env.nanodoc_overlay);
+            }
         }
     }
     // Clear only after resolving the final endpoint on release.
