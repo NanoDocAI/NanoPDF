@@ -7,7 +7,6 @@
 //!   MathML (`<math>`) embedded via Office conditional comments in clipboard HTML.
 
 mod mathml;
-#[cfg_attr(not(test), allow(dead_code))]
 mod omml;
 mod parser;
 mod rich_html;
@@ -285,7 +284,6 @@ pub(crate) fn to_unicode(latex: &str) -> String {
 }
 
 /// Render a LaTeX math string as clipboard HTML (OMML conditional + MathML) or pure MathML.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn to_html_equation(latex: &str, display: bool, source_only: bool) -> Option<String> {
     let ast = parser::parse(latex).ok()?;
     let mml = mathml::render(&ast, display);

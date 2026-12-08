@@ -14,8 +14,18 @@ pub(super) fn parse(input: &str) -> Result<MathNode, MathError> {
     if trimmed.is_empty() {
         return Err(MathError::Empty);
     }
-    let mut parser = Parser { src: trimmed, pos: 0, nodes: 0 };
-    let node = parser.parse_sequence(0, None)?;
+    let mut nodes = 0usize;
+    parse_trimmed(trimmed, 0, &mut nodes)
+}
+
+fn parse_trimmed(trimmed: &str, depth: usize, nodes: &mut usize) -> Result<MathNode, MathError> {
+    if depth > MAX_DEPTH {
+        return Err(MathError::DepthLimit);
+    }
+    let mut parser = Parser { src: trimmed, pos: 0, nodes: *nodes };
+    let result = parser.parse_sequence(depth, None);
+    *nodes = parser.nodes;
+    let node = result?;
     if matches!(&node, MathNode::Row(items) if items.is_empty()) {
         return Err(MathError::Empty);
     }
@@ -420,7 +430,16 @@ impl<'a> Parser<'a> {
             if self.starts_with("]") {
                 self.pos = self.pos.saturating_add(1);
             }
-            Some(Box::new(parse(raw).unwrap_or_else(|_| MathNode::Text(raw.to_owned()))))
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Some(Box::new(MathNode::Text(raw.to_owned())))
+            } else {
+                match parse_trimmed(trimmed, depth.saturating_add(1), &mut self.nodes) {
+                    Ok(node) => Some(Box::new(node)),
+                    Err(MathError::Empty) => Some(Box::new(MathNode::Text(raw.to_owned()))),
+                    Err(err) => return Err(err),
+                }
+            }
         } else {
             None
         };

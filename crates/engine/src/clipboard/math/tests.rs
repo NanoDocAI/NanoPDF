@@ -127,6 +127,10 @@ fn malformed_deep_and_oversized_latex_never_panics_and_falls_back() {
     assert!(matches!(parser::parse(&deep), Err(MathError::DepthLimit)));
     assert_eq!(to_unicode(&deep), deep);
 
+    let deep_sqrt = r"\sqrt[".repeat(128) + "x" + &"]".repeat(128);
+    assert!(matches!(parser::parse(&deep_sqrt), Err(MathError::DepthLimit)));
+    assert_eq!(to_unicode(&deep_sqrt), deep_sqrt);
+
     let oversized = "x+".repeat(MAX_LATEX_BYTES);
     assert!(matches!(parser::parse(&oversized), Err(MathError::TooLarge)));
     assert!(to_html_equation(&oversized, false, false).is_none());
