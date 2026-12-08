@@ -116,8 +116,10 @@ fn help_links_use_nanodoc() {
     assert_eq!(super::WEBSITE, "https://nanodoc.paodingai.com");
     assert_eq!(super::APP_PAGE, super::WEBSITE);
     assert_eq!(super::INTERNATIONAL_WEBSITE, "https://nanodoc.ai/");
-    assert_eq!(super::LINKS.iter().map(|link| link.command).collect::<Vec<_>>(), ["help.website"]);
-    for command in ["help.app_page", "help.discord", "help.github"] {
+    assert_eq!(super::GITHUB, "https://github.com/NanoDocAI/NanoPDF");
+    assert_eq!(super::LINKS.iter().map(|link| link.command).collect::<Vec<_>>(), ["help.website", "help.github"]);
+    assert_eq!(super::for_command("help.github").map(|link| link.url), Some(super::GITHUB));
+    for command in ["help.app_page", "help.discord"] {
         assert!(super::for_command(command).is_none());
         assert!(crate::commands::command(command).is_none());
     }

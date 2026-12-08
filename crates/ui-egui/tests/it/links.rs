@@ -21,6 +21,7 @@ fn home_screen_links() {
     let h = harness(|_| {});
     h.get_by_label("NanoDoc resources");
     h.get_by_label("NanoDoc website");
+    h.get_by_label("GitHub");
     assert!(h.query_by_label("Join our Discord").is_none());
     assert!(h.query_by_label("Upstream source (PdfCraft)").is_none());
     assert!(h.query_by_label("NanoPDF web page").is_none());
@@ -35,6 +36,7 @@ fn home_community_card_closes_for_this_run() {
     assert!(h.state().community_card_closed);
     assert!(h.query_by_label("NanoDoc resources").is_none());
     assert!(h.query_by_label("NanoDoc website").is_none());
+    assert!(h.query_by_label("GitHub").is_none());
     // Not remembered: a fresh app shows the card again.
     assert!(!NanoPdfApp::new().community_card_closed);
 }
@@ -51,6 +53,7 @@ fn about_dialog_identifies_the_fork_without_upstream_brand_assets() {
     h.get_by_label("Based on PdfCraft by the ArtCraft Team and contributors.");
     assert!(h.query_by_label("NanoPDF web page").is_none());
     h.get_by_label("NanoDoc website");
+    h.get_by_label("GitHub");
     assert!(h.query_by_label("Join our Discord").is_none());
     assert!(h.query_by_label("Upstream source (PdfCraft)").is_none());
     assert!(h.query_by_label("ArtCraft").is_none(), "the upstream mark and wordmark must not appear in this fork");
@@ -62,7 +65,26 @@ fn help_menu_keeps_website_without_duplicate_web_page() {
     let bar = h.state().menu_bar(&egui::Context::default());
     assert!(bar.find(&craft_menu::CommandRef::new("help.app_page")).is_none());
     assert!(bar.find(&craft_menu::CommandRef::new("help.website")).is_some());
+    assert!(bar.find(&craft_menu::CommandRef::new("help.github")).is_some());
     assert_eq!(nanopdf_engine::commands::command("help.website").unwrap().menu, Some("Help"));
+    assert_eq!(nanopdf_engine::commands::command("help.github").unwrap().menu, Some("Help"));
+}
+
+#[test]
+fn github_button_and_help_command_open_repository_url() {
+    let mut h = harness(|_| {});
+    let website = h.get_by_label("NanoDoc website").rect();
+    let github = h.get_by_label("GitHub").rect();
+    assert!(github.left() > website.right(), "GitHub button should sit beside NanoDoc website");
+    assert!((github.center().y - website.center().y).abs() < 2.0, "GitHub button should align with NanoDoc website");
+
+    h.get_by_label("GitHub").click();
+    h.run_steps(2);
+    assert_eq!(h.state().last_opened_url.as_deref(), Some("https://github.com/NanoDocAI/NanoPDF"));
+
+    h.state_mut().last_opened_url = None;
+    assert!(h.state_mut().execute("help.github"));
+    assert_eq!(h.state().last_opened_url.as_deref(), Some("https://github.com/NanoDocAI/NanoPDF"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

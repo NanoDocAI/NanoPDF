@@ -10,6 +10,7 @@ pub const APP: &str = "nanopdf";
 pub const WEBSITE: &str = "https://nanodoc.paodingai.com";
 pub const INTERNATIONAL_WEBSITE: &str = "https://nanodoc.ai/";
 pub const APP_PAGE: &str = WEBSITE;
+pub const GITHUB: &str = "https://github.com/NanoDocAI/NanoPDF";
 
 /// A link and the registry command that opens it.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +24,10 @@ pub struct Link {
 }
 
 /// In the order they are shown.
-pub const LINKS: &[Link] = &[Link { command: "help.website", label: "NanoDoc website", url: WEBSITE, icon: "external-link" }];
+pub const LINKS: &[Link] = &[
+    Link { command: "help.website", label: "NanoDoc website", url: WEBSITE, icon: "external-link" },
+    Link { command: "help.github", label: "GitHub", url: GITHUB, icon: "code-xml" },
+];
 
 pub fn for_command(id: &str) -> Option<&'static Link> {
     LINKS.iter().find(|l| l.command == id)
