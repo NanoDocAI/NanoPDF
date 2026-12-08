@@ -13,6 +13,11 @@ pub(crate) const MAX_CELLS: usize = 32_768;
 const MAX_RTF_COLUMNS: usize = 63;
 // One physical width in both rich formats: 450 pt / 600 CSS px.
 const TABLE_WIDTH_TWIPS: usize = 9000;
+// Office Word pastes HTML/RTF tables without visible borders unless each cell specifies them.
+const HTML_CELL_BORDER_STYLE: &str = "border:1px solid #000";
+const RTF_ROW_BORDERS: &str = "\\trbrdrt\\brdrs\\brdrw10\\brdrcf1\\trbrdrl\\brdrs\\brdrw10\\brdrcf1\\trbrdrb\\brdrs\\brdrw10\\brdrcf1\\trbrdrr\\brdrs\\brdrw10\\brdrcf1\\trbrdrh\\brdrs\\brdrw10\\brdrcf1\\trbrdrv\\brdrs\\brdrw10\\brdrcf1";
+const RTF_CELL_BORDERS: &str =
+    "\\clbrdrt\\brdrs\\brdrw10\\brdrcf1\\clbrdrl\\brdrs\\brdrw10\\brdrcf1\\clbrdrb\\brdrs\\brdrw10\\brdrcf1\\clbrdrr\\brdrs\\brdrw10\\brdrcf1";
 pub(crate) mod math;
 mod tables;
 pub use math::RichSegment;
@@ -388,7 +393,12 @@ impl Output {
         let right = boundaries.get(column.saturating_add(span.map_or(1, |span| span.column_span))).copied().ok_or(ClipboardError::TableSpanShape)?;
         let width = right.saturating_sub(left);
         let pixels = (right / 15).saturating_sub(left / 15);
-        self.push(&format!("<{element} width=\"{pixels}\" style=\"width:{}.{:02}pt\"", width / 20, (width % 20) * 5))?;
+        self.push(&format!("<{element} width=\"{pixels}\" style=\"width:{}.{:02}pt", width / 20, (width % 20) * 5))?;
+        if element == "td" {
+            self.push(";")?;
+            self.push(HTML_CELL_BORDER_STYLE)?;
+        }
+        self.push("\"")?;
         if let Some(span) = span {
             if span.row_span > 1 {
                 self.push(&format!(" rowspan=\"{}\"", span.row_span))?;
@@ -485,7 +495,7 @@ fn serialize_html(fragments: &[ClipboardFragment], limit: usize, source: bool) -
             | ClipboardFragment::StructuredTable(ClipboardTable { rows, .. }) => {
                 let convert_math = matches!(fragment, ClipboardFragment::StructuredTable(_));
                 out.push(&format!(
-                    "<table style=\"white-space:pre-wrap;table-layout:fixed;mso-table-layout-alt:fixed;width:{}pt\" width=\"{}\"><colgroup>",
+                    "<table border=\"1\" cellspacing=\"0\" style=\"white-space:pre-wrap;table-layout:fixed;mso-table-layout-alt:fixed;border-collapse:collapse;{HTML_CELL_BORDER_STYLE};width:{}pt\" width=\"{}\"><colgroup>",
                     TABLE_WIDTH_TWIPS / 20,
                     TABLE_WIDTH_TWIPS / 15
                 ))?;
@@ -526,6 +536,9 @@ fn serialize_html(fragments: &[ClipboardFragment], limit: usize, source: bool) -
 fn serialize_rtf(fragments: &[ClipboardFragment], limit: usize) -> Result<String, ClipboardError> {
     let mut out = Output::new(limit);
     out.push("{\\rtf1\\ansi\\uc1 ")?;
+    if fragments.iter().any(|fragment| fragment.has_text() && fragment.table_rows().is_some()) {
+        out.push("{\\colortbl;\\red0\\green0\\blue0;}")?;
+    }
     let (mut emitted, mut previous_table) = (false, false);
     for fragment in fragments.iter().filter(|fragment| fragment.has_text()) {
         let table = fragment.table_rows().is_some();
@@ -555,7 +568,7 @@ fn serialize_rtf(fragments: &[ClipboardFragment], limit: usize) -> Result<String
                 let boundaries = tables::boundaries(columns, fragment.column_widths());
                 for (row_index, row) in rows.iter().enumerate() {
                     // Keep total horizontal padding smaller than even a 63-column cell.
-                    out.push(&format!("{{\\trowd\\trgaph36\\trautofit0\\trleft0\\trftsWidth3\\trwWidth{TABLE_WIDTH_TWIPS}"))?;
+                    out.push(&format!("{{\\trowd\\trgaph36\\trautofit0\\trleft0\\trftsWidth3\\trwWidth{TABLE_WIDTH_TWIPS}{RTF_ROW_BORDERS}"))?;
                     for (column, _) in row.iter().enumerate() {
                         // Boundaries share HTML's source proportions and fixed width.
                         let right = boundaries.get(column.saturating_add(1)).copied().ok_or(ClipboardError::TableSpanShape)?;
@@ -567,6 +580,7 @@ fn serialize_rtf(fragments: &[ClipboardFragment], limit: usize) -> Result<String
                                 out.push(if row_index == span.row { "\\clvmgf" } else { "\\clvmrg" })?;
                             }
                         }
+                        out.push(RTF_CELL_BORDERS)?;
                         out.push(&format!("\\cellx{right}"))?;
                     }
                     for cell in row {
