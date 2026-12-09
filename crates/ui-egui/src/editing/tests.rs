@@ -394,3 +394,37 @@ fn save_asks_where_to_keep_an_email_attachment_and_leaves_the_temporary_copy_alo
     assert!(app.save_active(SaveTarget::InPlace));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn classify_save_block_distinguishes_readonly_denied_and_other_errors() {
+    use super::{SaveBlockKind, classify_save_block};
+    let dir = staging_dir("classify-save-block");
+    let target = dir.join("doc.pdf");
+    std::fs::write(&target, b"OLD").unwrap();
+    let target_str = target.to_string_lossy().into_owned();
+
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+    assert_eq!(classify_save_block(&target_str, &denied), Some(SaveBlockKind::InUseOrDenied));
+
+    let busy = std::io::Error::new(std::io::ErrorKind::ResourceBusy, "resource busy");
+    assert_eq!(classify_save_block(&target_str, &busy), Some(SaveBlockKind::InUseOrDenied));
+
+    let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+    assert_eq!(classify_save_block(&target_str, &missing), None);
+
+    #[cfg(windows)]
+    for code in [5, 19, 32, 33, 1224] {
+        let win_err = std::io::Error::from_raw_os_error(code);
+        assert_eq!(classify_save_block(&target_str, &win_err), Some(SaveBlockKind::InUseOrDenied), "raw os error {code}");
+    }
+
+    let mut perms = std::fs::metadata(&target).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&target, perms.clone()).unwrap();
+    assert_eq!(classify_save_block(&target_str, &denied), Some(SaveBlockKind::ReadOnly));
+
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&target, perms).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

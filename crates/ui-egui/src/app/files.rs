@@ -339,6 +339,7 @@ impl NanoPdfApp {
         // Background documents keep their script output until their tab is selected: a print
         // or save request must never act on the current document instead.
         if activate {
+            self.clear_stale_doc_toast();
             let out = self.session.take_js_output(id);
             self.handle_js(id, out);
         }
@@ -368,8 +369,25 @@ impl NanoPdfApp {
         if source.dirty {
             return;
         }
+        if source.security_summary().is_some() || source.xfa.is_some() {
+            self.pending_nanodoc.retain(|job| job.id != id);
+            self.nanodoc_reparse_needed.remove(&id);
+            let kind = super::nanodoc::NanoDocFailureKind::UnsupportedDocument;
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
+            return;
+        }
+        if source.bytes.is_empty() || source.bytes.len() > nanodoc_client::MAX_UPLOAD_BYTES {
+            self.pending_nanodoc.retain(|job| job.id != id);
+            self.nanodoc_reparse_needed.remove(&id);
+            let kind = super::nanodoc::NanoDocFailureKind::FileTooLarge;
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
+            return;
+        }
         let bytes = source.bytes.clone();
         self.nanodoc_failures.remove(&id);
+        self.nanodoc_reparse_needed.remove(&id);
         let job = match self.session.nanodoc_job(id, settings) {
             Ok(job) => {
                 let scope = self
@@ -385,9 +403,10 @@ impl NanoPdfApp {
                     force,
                 )
             }
-            Err(error) => {
-                self.mark_nanodoc_parse_failed(id);
-                self.notify(error);
+            Err(_) => {
+                let kind = super::nanodoc::NanoDocFailureKind::Stage(super::nanodoc::NanoDocFailureStage::Preparing);
+                self.notify_for_doc(id, kind.toast_text(false));
+                self.mark_nanodoc_failed(id, kind);
                 return;
             }
         };
@@ -396,11 +415,12 @@ impl NanoPdfApp {
         let progress = nanodoc_client::ParseProgress::default();
         let worker_progress = progress.clone();
         let spawned = std::thread::Builder::new().name("nanodoc-parse".to_owned()).spawn(move || {
-            let _ = sender.send(job.run_cached_with_progress(worker_progress));
+            let _ = sender.send(job.run_cached_detailed_with_progress(worker_progress));
         });
-        if let Err(error) = spawned {
-            self.mark_nanodoc_parse_failed(id);
-            self.notify_fmt("NanoDoc optimization unavailable: {e}", &[("e", &error.to_string())]);
+        if spawned.is_err() {
+            let kind = super::nanodoc::NanoDocFailureKind::Stopped;
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
             return;
         }
         self.pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress, retrying });
@@ -413,8 +433,8 @@ impl NanoPdfApp {
                 Ok(result) => {
                     self.nanodoc_cache_action = None;
                     match result {
-                        Ok(0) => self.notify_tr("NanoDoc cached results cleared; task receipts retained"),
-                        Ok(_) => self.notify_tr("NanoDoc cached results cleared; busy tasks and task receipts retained"),
+                        Ok(0) => self.notify_tr("NanoDoc cached results and task receipts cleared"),
+                        Ok(_) => self.notify_tr("NanoDoc cached results and task receipts cleared; busy tasks retained"),
                         Err(error) => self.notify(error),
                     }
                 }
@@ -438,15 +458,18 @@ impl NanoPdfApp {
             match job.receiver.try_recv() {
                 Ok(Ok(result)) => {
                     self.nanodoc_cache_sources.insert(job.id, result.source);
-                    if !self.apply_nanodoc_result(job.id, &result.result) {
-                        let retry = result.source != "uploaded" && !job.retrying;
-                        if retry {
+                    if let Err(selection_failure) = self.apply_nanodoc_result_detailed(job.id, &result.result) {
+                        let session_limit =
+                            matches!(selection_failure, Some(nanopdf_engine::nanodoc::SelectionFailure::MemoryLimit("64 MiB per session")));
+                        let retry = result.source != "uploaded" && !job.retrying && !session_limit;
+                        if retry && self.toast_doc == Some(job.id) {
                             // The processing stage describes recovery; do not leave the
                             // rejected cache's selection error visible after it succeeds.
                             self.toast = None;
+                            self.toast_doc = None;
                         }
-                        if let Err(error) = result.reject() {
-                            self.notify(error);
+                        if !session_limit && let Err(error) = result.reject() {
+                            self.notify_for_doc(job.id, error);
                         }
                         if retry {
                             // Reject first, then share a replacement produced by another
@@ -454,20 +477,27 @@ impl NanoPdfApp {
                             self.start_nanodoc_parse_attempt(job.id, false, true);
                             continue;
                         }
-                        self.mark_nanodoc_parse_failed(job.id);
+                        let kind = selection_failure
+                            .map(super::nanodoc::NanoDocFailureKind::from_selection_failure)
+                            .unwrap_or(super::nanodoc::NanoDocFailureKind::UnusableResult(None));
+                        self.mark_nanodoc_failed(job.id, kind);
                     }
                     if let Some(warning) = result.warning {
-                        self.notify(warning);
+                        self.notify_for_doc(job.id, warning);
                     }
                 }
                 Ok(Err(error)) => {
-                    self.mark_nanodoc_parse_failed(job.id);
-                    self.notify_fmt("NanoDoc optimization unavailable: {e}", &[("e", &error)]);
+                    let has_previous = self.nanodoc_document(job.id).is_some();
+                    let kind = super::nanodoc::NanoDocFailureKind::from_parse_error(&error);
+                    self.notify_for_doc(job.id, kind.toast_text(has_previous));
+                    self.mark_nanodoc_failed(job.id, kind);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => waiting.push(job),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.mark_nanodoc_parse_failed(job.id);
-                    self.notify_tr("NanoDoc parsing stopped. Please reparse the current file.");
+                    let has_previous = self.nanodoc_document(job.id).is_some();
+                    let kind = super::nanodoc::NanoDocFailureKind::Stopped;
+                    self.notify_for_doc(job.id, kind.toast_text(has_previous));
+                    self.mark_nanodoc_failed(job.id, kind);
                 }
             }
         }
@@ -880,6 +910,8 @@ impl NanoPdfApp {
         self.nanodoc_layers.remove(&id);
         self.nanodoc_failures.remove(&id);
         #[cfg(not(target_arch = "wasm32"))]
+        self.nanodoc_reparse_needed.remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
         self.pending_nanodoc.retain(|job| job.id != id);
         #[cfg(not(target_arch = "wasm32"))]
         self.nanodoc_cache_sources.remove(&id);
@@ -898,6 +930,7 @@ impl NanoPdfApp {
             Some(a) if a >= self.views.len() => Some(self.views.len() - 1),
             other => other,
         };
+        self.clear_stale_doc_toast();
     }
 
     /// Moves the tab at `from` so it sits at `to` (#1537). The same document stays active

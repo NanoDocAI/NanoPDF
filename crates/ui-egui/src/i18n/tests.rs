@@ -1226,3 +1226,36 @@ fn image_paste_and_home_notifications_are_translated() {
         }
     }
 }
+
+#[test]
+fn chinese_catalogs_cover_nanodoc_and_copy_prompts() {
+    for code in ["zh-hans", "zh-hant"] {
+        let lang = Lang::from_code(code).expect("chinese catalog");
+        for source in [
+            "Copied",
+            "Copied with reduced formatting: {reason}",
+            "Copy interrupted; copy again",
+            "Could not copy: {reason}",
+            "Text is still loading; copy again when it is ready",
+            "Could not start the copy worker: {error}",
+            "Show NanoDoc layout blocks",
+            "Overlay display limit reached; zoom in to inspect fewer boxes.",
+            "NanoDoc account",
+            "NanoDoc resources",
+            "NanoDoc service documentation and the upstream open-source community.",
+            "NanoPDF updates",
+            "Updates are not configured for this NanoPDF build. It will not download or install upstream releases.",
+            "NanoDoc website",
+            "Retry",
+            "Sorry, your document format appears to be invalid",
+            "Document is encrypted or password-protected",
+            "Upload limit reached; try again later",
+            "NanoDoc: invalid document",
+            "NanoDoc: encrypted document",
+            "NanoDoc: upload limit reached",
+        ] {
+            let translated = tr(lang, source);
+            assert_ne!(translated, source, "{code}: untranslated {source:?}");
+        }
+    }
+}

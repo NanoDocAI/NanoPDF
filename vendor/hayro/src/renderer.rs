@@ -471,6 +471,8 @@ pub(crate) struct Renderer {
     /// PdfCraft patch: when set, solid text and line-art paint colours are remapped
     /// while rendering (the "reading colours" view setting).
     color_replacement: Option<ColorReplacement>,
+    /// NanoPDF patch: display-only antialiasing for minified scan-sized raster images.
+    smooth_image_minification: bool,
     /// PdfCraft patch (17): while the page's annotations are being drawn, paints keep their
     /// colours — reading colours replace document colours, never annotation colours.
     in_annotations: bool,
@@ -589,10 +591,12 @@ impl Renderer {
         cache: &RenderCache<'_>,
         color_replacement: Option<ColorReplacement>,
         preview: bool,
+        smooth_image_minification: bool,
     ) -> Self {
         Self {
             ctx: RenderContext::new_with(width, height, settings),
             color_replacement,
+            smooth_image_minification,
             in_annotations: false,
             knockout: Vec::new(),
             erasing: false,
@@ -699,6 +703,7 @@ impl Renderer {
                 // PdfCraft patch: this renders an image's alpha mask, which must keep its
                 // original values, so it is never remapped by the reading-colours setting.
                 color_replacement: None,
+                smooth_image_minification: false,
                 in_annotations: false,
                 knockout: Vec::new(),
                 erasing: false,
@@ -1200,6 +1205,7 @@ impl Renderer {
         let mut renderer = Self {
             ctx: RenderContext::new_with(width, height, derive_settings(self.ctx.render_settings())),
             color_replacement: None,
+            smooth_image_minification: false,
             in_annotations: self.in_annotations,
             inside_pattern: self.inside_pattern,
             soft_mask_cache: HashMap::default(),
@@ -1473,6 +1479,7 @@ impl Renderer {
                                     derive_settings(self.ctx.render_settings()),
                                 ),
                                 color_replacement: None,
+                                smooth_image_minification: false,
                                 in_annotations: false,
                                 knockout: Vec::new(),
                                 erasing: false,
@@ -1537,6 +1544,7 @@ impl Renderer {
                             // PdfCraft patch: a pattern cell is painted as one artwork, so its
                             // content is never remapped by the reading-colours setting.
                             color_replacement: None,
+                            smooth_image_minification: false,
                             in_annotations: false,
                             knockout: Vec::new(),
                             erasing: false,
@@ -1757,8 +1765,19 @@ impl<'a> Device<'a> for Renderer {
 
         match image {
             hayro_interpret::Image::Stencil(s) => {
+                // MRC scans keep text in standalone 1-bit stencils, sometimes long thin
+                // strips. Filter solid paint only; attached masks and patterned paint
+                // keep their original path. Explicit sampling hints always win.
+                let dict = s.stream().dict();
+                let smooth = self.smooth_image_minification
+                    && s.width().max(s.height()) >= 256
+                    && !dict.contains_key(b"Interpolate")
+                    && !dict.contains_key(b"I")
+                    && !self.in_type3_glyph
+                    && !self.inside_pattern
+                    && !self.in_annotations;
                 s.with_stencil(
-                    |stencil, paint| {
+                    |mut stencil, paint| {
                         transform *= Affine::scale_non_uniform(
                             stencil.scale_factors.0 as f64,
                             stencil.scale_factors.1 as f64,
@@ -1771,6 +1790,17 @@ impl<'a> Device<'a> for Renderer {
                         let paint = &self.replaced(paint, false);
                         match paint {
                             Paint::Color(c) => {
+                                let (x, y) = x_y_advances(&transform);
+                                let (sx, sy) = (x.length(), y.length());
+                                if smooth
+                                    && sx <= 1.0
+                                    && sy <= 1.0
+                                    && (sx < 1.0 || sy < 1.0)
+                                {
+                                    // Both colour and coverage take the bounded alpha-aware
+                                    // resampling path; never mutate the decoded cache entry.
+                                    stencil.interpolate = true;
+                                }
                                 let color = c.to_rgba().to_rgba8();
                                 let (rgb_bytes, alpha) = (
                                     stencil
@@ -1843,6 +1873,7 @@ impl<'a> Device<'a> for Renderer {
                                         // coverage values, so its content is never remapped by
                                         // the reading-colours setting.
                                         color_replacement: None,
+                                        smooth_image_minification: false,
                                         in_annotations: false,
                                         knockout: Vec::new(),
                                         erasing: false,
@@ -1901,10 +1932,38 @@ impl<'a> Device<'a> for Renderer {
                 );
             }
             hayro_interpret::Image::Raster(r) => {
+                // Only large ordinary raster images with no explicit hint opt in. Keep
+                // small pixel images, masks, patterns, annotations and Type 3 glyphs on their original
+                // path. The decoded cache is unchanged: interpolation is adjusted on this
+                // draw's owned data, after decoding and after checking its actual transform.
+                let dict = r.stream().dict();
+                let smooth = self.smooth_image_minification
+                    && r.width() >= 256
+                    && r.height() >= 256
+                    && !dict.contains_key(b"Interpolate")
+                    && !dict.contains_key(b"I")
+                    && !dict.contains_key(b"Mask")
+                    && !dict.contains_key(b"SMask")
+                    && !self.in_type3_glyph
+                    && !self.inside_pattern
+                    && !self.in_annotations;
                 r.with_rgba(
-                    |image, alpha| {
+                    |mut image, alpha| {
                         let (sx, sy) = image.scale_factors();
                         transform *= Affine::scale_non_uniform(sx as f64, sy as f64);
+                        let (x, y) = x_y_advances(&transform);
+                        let (sx, sy) = (x.length(), y.length());
+                        if smooth
+                            && alpha.is_none()
+                            && sx <= 1.0
+                            && sy <= 1.0
+                            && (sx < 1.0 || sy < 1.0)
+                        {
+                            match &mut image {
+                                ImageData::Rgb(data) => data.interpolate = true,
+                                ImageData::Luma(data) => data.interpolate = true,
+                            }
+                        }
                         self.ctx.set_transform(transform);
                         self.draw_image(image, alpha);
                     },
@@ -2360,6 +2419,7 @@ fn draw_soft_mask(mask: &SoftMask<'_>, settings: RenderSettings, width: u16, hei
         // PdfCraft patch: a soft mask must keep its original luminance values, so its
         // content is never remapped by the reading-colours setting.
         color_replacement: None,
+        smooth_image_minification: false,
         in_annotations: false,
         knockout: Vec::new(),
         erasing: false,

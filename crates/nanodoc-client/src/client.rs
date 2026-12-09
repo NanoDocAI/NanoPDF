@@ -10,7 +10,9 @@ use thiserror::Error;
 const MIB: usize = 1024 * 1024;
 // Match nanodoc-web's upload.max_size_bytes default and deployment configurations.
 const MAX_UPLOAD: usize = 200 * MIB;
+pub const MAX_UPLOAD_BYTES: usize = MAX_UPLOAD;
 const MAX_JOB_JSON: usize = MIB;
+const MAX_ERROR_JSON: usize = 64 * 1024;
 const MAX_ARCHIVE: usize = 32 * MIB;
 const MAX_RESULT_JSON: usize = 48 * MIB;
 const MAX_MARKDOWN: usize = 8 * MIB;
@@ -21,9 +23,11 @@ pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(3600);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 
+pub(crate) const UPLOAD_SIZE_LIMIT: &str = "PDF upload must be between 1 byte and 200 MiB";
+
 pub(crate) fn validate_upload_size(size: usize) -> Result<(), Error> {
     if size == 0 || size > MAX_UPLOAD {
-        return Err(Error::Limit("PDF upload must be between 1 byte and 200 MiB"));
+        return Err(Error::Limit(UPLOAD_SIZE_LIMIT));
     }
     Ok(())
 }
@@ -66,6 +70,12 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("NanoDoc returned HTTP {0}; if unauthorized, sign in again or supply a valid OAuth access token")]
     Http(reqwest::StatusCode),
+    #[error("NanoDoc rejected the document as malformed or unsupported")]
+    InvalidDocument,
+    #[error("NanoDoc cannot process encrypted or password-protected documents")]
+    EncryptedDocument,
+    #[error("NanoDoc upload limit or rate limit reached; try again later")]
+    RateLimited,
     #[error("invalid NanoDoc JSON response")]
     Json,
     #[error("invalid NanoDoc result archive")]
@@ -95,6 +105,68 @@ pub enum Error {
     #[error("NanoDoc authorization is no longer valid; sign in again")]
     OAuthInvalidGrant,
 }
+
+/// Structured parse failure classification preserved across cache and worker boundaries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseErrorKind {
+    UploadSizeLimit,
+    ResultLimit(&'static str),
+    InvalidDocument,
+    EncryptedDocument,
+    RateLimited,
+    Http(u16),
+    Network,
+    Timeout,
+    AuthExpired,
+    JobFailed,
+    InvalidResponse,
+    Configuration(&'static str),
+    Io,
+    Runtime,
+    Cache,
+    WorkerPanicked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub stage: ParseStage,
+    pub kind: ParseErrorKind,
+    pub message: String,
+}
+
+impl ParseError {
+    pub fn from_client(stage: ParseStage, error: &Error, message: impl Into<String>) -> Self {
+        let kind = match error {
+            Error::Limit(reason) if *reason == UPLOAD_SIZE_LIMIT => ParseErrorKind::UploadSizeLimit,
+            Error::Limit(reason) => ParseErrorKind::ResultLimit(reason),
+            Error::InvalidDocument => ParseErrorKind::InvalidDocument,
+            Error::EncryptedDocument => ParseErrorKind::EncryptedDocument,
+            Error::RateLimited => ParseErrorKind::RateLimited,
+            Error::Http(status) => ParseErrorKind::Http(status.as_u16()),
+            Error::Request(_) => ParseErrorKind::Network,
+            Error::Timeout => ParseErrorKind::Timeout,
+            Error::OAuthExpired | Error::OAuthDenied | Error::OAuthInvalidGrant => ParseErrorKind::AuthExpired,
+            Error::JobFailed => ParseErrorKind::JobFailed,
+            Error::Json | Error::Archive(_) | Error::EmptyResult | Error::MissingJobId | Error::Protocol(_) => ParseErrorKind::InvalidResponse,
+            Error::Configuration(reason) | Error::Login(reason) => ParseErrorKind::Configuration(reason),
+            Error::Io(_) => ParseErrorKind::Io,
+            Error::Runtime(_) => ParseErrorKind::Runtime,
+        };
+        Self { stage, kind, message: message.into() }
+    }
+
+    pub fn cache(message: impl Into<String>) -> Self {
+        Self { stage: ParseStage::Preparing, kind: ParseErrorKind::Cache, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
@@ -186,6 +258,10 @@ impl NanoDocClient {
 
     pub(crate) fn preparing(&self) {
         self.progress.set(ParseStage::Preparing);
+    }
+
+    pub fn stage(&self) -> ParseStage {
+        self.progress.stage()
     }
 
     pub(crate) fn task_is_unusable(&self, error: &Error) -> bool {
@@ -285,7 +361,7 @@ impl NanoDocClient {
             break;
         }
         let upload = upload.ok_or(Error::Http(reqwest::StatusCode::UNAUTHORIZED))?;
-        read_job(upload).await
+        read_upload_job(upload).await
     }
 
     /// Resume an existing job without uploading another copy of the PDF.
@@ -450,6 +526,46 @@ async fn read_json<T: DeserializeOwned>(response: Response) -> Result<T, Error> 
 
 async fn read_job(response: Response) -> Result<Job, Error> {
     read_json(response).await
+}
+
+#[derive(Deserialize)]
+struct UploadErrorCode {
+    error: Option<UploadErrorDetail>,
+    error_code: Option<String>,
+    code: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UploadErrorDetail {
+    code: Option<String>,
+}
+
+async fn read_upload_job(response: Response) -> Result<Job, Error> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(serde_json::from_slice(&read_body(response, MAX_JOB_JSON).await?)?);
+    }
+    Err(classify_upload_http_error(status, response).await)
+}
+
+async fn classify_upload_http_error(status: reqwest::StatusCode, response: Response) -> Error {
+    if !matches!(status, reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::TOO_MANY_REQUESTS) {
+        return Error::Http(status);
+    }
+    let Ok(bytes) = read_body(response, MAX_ERROR_JSON).await else {
+        return Error::Http(status);
+    };
+    let Ok(envelope) = serde_json::from_slice::<UploadErrorCode>(&bytes) else {
+        return Error::Http(status);
+    };
+    let code = envelope.error.and_then(|detail| detail.code).or(envelope.error_code).or(envelope.code);
+    // Only allowlisted error codes map to typed variants; raw server messages are never surfaced.
+    match (status, code.as_deref()) {
+        (reqwest::StatusCode::BAD_REQUEST, Some("ENCRYPTED_DOCUMENT")) => Error::EncryptedDocument,
+        (reqwest::StatusCode::BAD_REQUEST, Some("INVALID_REQUEST")) => Error::InvalidDocument,
+        (reqwest::StatusCode::TOO_MANY_REQUESTS, Some("RATE_LIMITED")) => Error::RateLimited,
+        _ => Error::Http(status),
+    }
 }
 
 pub(crate) async fn read_response(response: Response, limit: usize) -> Result<Vec<u8>, Error> {

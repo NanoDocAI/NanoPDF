@@ -11,6 +11,16 @@ pub struct PendingOverwrite {
     after: Box<dyn FnOnce(&mut NanoPdfApp) + Send>,
 }
 
+/// Why writing a saved file was refused, for tailoring the failure toast.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SaveBlockKind {
+    /// Target file is marked read-only.
+    ReadOnly,
+    /// Target file (or folder) rejected overwriting: locked/in use by another program or access denied.
+    InUseOrDenied,
+}
+
 /// Where Save writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveTarget {
@@ -92,7 +102,7 @@ impl NanoPdfApp {
             match delivered {
                 Ok(()) => {
                     let _ = self.session.mark_saved(id, bytes, None);
-                    self.refresh_view_after_save(id);
+                    self.refresh_view_after_save(id, false);
                     // The host reports where the file went (and any failure) itself.
                     if !to_host {
                         self.notify_fmt("Downloaded {name}", &[("name", &name)]);
@@ -180,16 +190,21 @@ impl NanoPdfApp {
             }
         };
         if let Err(e) = write_atomically(dest, &bytes) {
-            self.notify_fmt("Couldn't save {name}: {e}", &[("name", dest), ("e", &e.to_string())]);
+            self.notify_save_error(dest, &e);
             return false;
         }
         // Our own write is not a change on disk to reload (#431).
         self.watch.known_now(id, dest);
+        let content_changed = self.session.get(id).is_some_and(|d| !std::sync::Arc::ptr_eq(&d.saved_bytes(), &bytes));
         match self.session.mark_saved(id, bytes, Some(dest.to_string())) {
             Ok(()) => {
                 self.forget_recovery(id);
-                self.refresh_view_after_save(id);
-                self.notify_fmt("Saved {name}", &[("name", &short_name(dest))]);
+                self.refresh_view_after_save(id, content_changed);
+                if self.nanodoc_account_ui.signed_in() && self.nanodoc_reparse_needed(id) {
+                    self.notify_fmt("Saved “{name}”. File content changed; right-click NanoDoc to reparse.", &[("name", &short_name(dest))]);
+                } else {
+                    self.notify_fmt("Saved {name}", &[("name", &short_name(dest))]);
+                }
                 #[cfg(target_os = "macos")]
                 crate::macos_association::repair(std::path::Path::new(dest));
                 true
@@ -201,11 +216,40 @@ impl NanoPdfApp {
         }
     }
 
-    fn refresh_view_after_save(&mut self, id: nanopdf_engine::DocId) {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn notify_save_error(&mut self, dest: &str, err: &std::io::Error) {
+        let name = short_name(dest);
+        match classify_save_block(dest, err) {
+            Some(SaveBlockKind::ReadOnly) => {
+                self.notify_fmt(
+                    "Couldn't save “{name}”: the file is read-only. Remove the read-only attribute or use Save as… ({e})",
+                    &[("name", &name), ("e", &err.to_string())],
+                );
+            }
+            Some(SaveBlockKind::InUseOrDenied) => {
+                self.notify_fmt(
+                    "Couldn't save “{name}”: the file may be open in another app (such as WPS) or lack write permission. Close it and retry, or use Save as… ({e})",
+                    &[("name", &name), ("e", &err.to_string())],
+                );
+            }
+            None => {
+                self.notify_fmt("Couldn't save {name}: {e}", &[("name", dest), ("e", &err.to_string())]);
+            }
+        }
+    }
+
+    fn refresh_view_after_save(&mut self, id: nanopdf_engine::DocId, content_changed: bool) {
         // A save of unchanged bytes keeps its snapshot-bound enhancement valid.
         // Restore view-only correction only for the saved snapshot; native text
         // is re-extracted by the local renderer.
         let enhancement = self.nanodoc_document(id).cloned();
+        #[cfg(not(target_arch = "wasm32"))]
+        if content_changed && enhancement.is_none() {
+            self.nanodoc_failures.remove(&id);
+            self.mark_nanodoc_reparse_needed(id);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = content_changed;
         if let Some(doc) = self.session.get(id)
             && let Some(view) = self.views.iter_mut().find(|v| v.id == id)
         {
@@ -283,6 +327,21 @@ pub(super) fn write_atomically_syncing(
     sync_all: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     nanopdf_platform::staging::write_atomically_with(std::path::Path::new(path), bytes, StagingName::TagThenSuffix, suffixes, sync_all)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn classify_save_block(dest: &str, err: &std::io::Error) -> Option<SaveBlockKind> {
+    if std::fs::metadata(dest).is_ok_and(|m| m.is_file() && m.permissions().readonly()) {
+        return Some(SaveBlockKind::ReadOnly);
+    }
+    let access_or_busy = matches!(err.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy);
+    // Win32: ERROR_ACCESS_DENIED (5), ERROR_WRITE_PROTECT (19), ERROR_SHARING_VIOLATION (32),
+    // ERROR_LOCK_VIOLATION (33), ERROR_USER_MAPPED_FILE (1224).
+    #[cfg(windows)]
+    let windows_lock_or_denied = matches!(err.raw_os_error(), Some(5 | 19 | 32 | 33 | 1224));
+    #[cfg(not(windows))]
+    let windows_lock_or_denied = false;
+    if access_or_busy || windows_lock_or_denied { Some(SaveBlockKind::InUseOrDenied) } else { None }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

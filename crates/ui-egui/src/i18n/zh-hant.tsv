@@ -2573,6 +2573,8 @@ animation effects	Off	關
 	Waiting for browser authorization…	正在等待瀏覽器授權…
 	Signed in with Google	已透過 Google 登入
 	NanoDoc authorization expired. Click the NanoDoc icon to sign in again.	NanoDoc 授權已失效，請點擊 NanoDoc 圖示重新登入。
+	Signed out for this session, but couldn't remove the saved NanoDoc sign-in: {e}	已登出目前工作階段，但無法刪除已儲存的 NanoDoc 登入狀態：{e}
+	NanoDoc authorization expired, and the saved sign-in could not be removed: {e}. Click the NanoDoc icon to sign in again.	NanoDoc 授權已失效，且無法清除已儲存的登入狀態：{e}。請點擊 NanoDoc 圖示重新登入。
 	Sign in with WeChat	透過微信登入
 	Continue sign-in in your web browser	請在網頁瀏覽器中繼續登入
 	Open browser again	重新開啟瀏覽器
@@ -2580,6 +2582,67 @@ animation effects	Off	關
 	NanoDoc: uploading…	NanoDoc：正在上傳…
 	NanoDoc: parsing…	NanoDoc：正在解析…
 	NanoDoc: downloading results…	NanoDoc：正在下載解析結果…
+	Enable NanoDoc enhancement first.	請先開啟 NanoDoc 增強。
+	Open a PDF first.	請先開啟 PDF 文件。
+	The current PDF is unavailable.	目前 PDF 文件不可用。
+	NanoDoc is on (click to turn off, right-click for menu)	NanoDoc 已開啟（點擊關閉，右鍵選單）
+	NanoDoc is off (click to turn on, right-click for menu)	NanoDoc 已關閉（點擊開啟，右鍵選單）
+	File content changed; save, then right-click NanoDoc to reparse	檔案內容已變更，儲存後右鍵 NanoDoc 可重新解析
+	NanoDoc is processing…	NanoDoc 正在處理…
+	No enhancement on this page; right-click to reparse	目前頁面暫無增強，右鍵可重新解析
+	File content changed; right-click NanoDoc to reparse	檔案內容已變更，右鍵 NanoDoc 可重新解析
+	Reparsing; previous enhancement kept	正在重新解析（原增強仍可用）
+	Encrypted or dynamic form PDFs are not supported	不支援加密或動態表單文件
+	Sorry, your document format appears to be invalid	抱歉，您的文件格式似乎有誤
+	Document is encrypted or password-protected	文件已加密或設有密碼
+	Upload limit reached; try again later	已達到上傳次數上限，請稍後再試
+	File exceeds the 200 MiB limit	檔案超過 200 MiB 上限
+	File exceeds the server's upload limit	檔案超過服務允許大小
+	Access denied; check account or quota	無存取權限，請檢查帳號或額度
+	Sign-in expired	登入已失效
+	Upload failed (network error)	上傳失敗（網路異常）
+	Download failed (network error)	結果下載失敗（網路異常）
+	Parsing failed (network error)	解析失敗（網路異常）
+	Upload failed (HTTP {code})	上傳失敗（HTTP {code}）
+	Download failed (HTTP {code})	結果下載失敗（HTTP {code}）
+	Parsing failed (HTTP {code})	解析失敗（HTTP {code}）
+	Parsing timed out	解析逾時
+	Could not prepare task	準備增強失敗
+	Upload failed	上傳失敗
+	Download failed	結果下載失敗
+	Parsing failed	解析失敗
+	Results unusable ({reason})	結果不可用（{reason}）
+	Empty or invalid results	回傳結果為空或無效
+	Results exceed limits ({reason})	結果超限（{reason}）
+	Processing stopped	處理已中斷
+	{msg}; previous enhancement kept. Sign out and sign in again	{msg}，原增強可用，請登出後重新登入
+	{msg}; right-click to sign out and re-sign in	{msg}，請右鍵登出並重新登入
+	{msg}; previous enhancement kept, right-click to retry	{msg}，原增強可用，右鍵重試
+	{msg}; previous enhancement kept	{msg}，原增強可用
+	{msg}; right-click to retry	{msg}，右鍵重試
+	NanoDoc: {msg}; sign out and sign in again	NanoDoc：{msg}，請登出後重新登入
+	NanoDoc: {msg} (previous enhancement kept)	NanoDoc：{msg}（已保留原增強）
+	NanoDoc: {msg}	NanoDoc：{msg}
+	NanoDoc: enhancement unavailable	NanoDoc：增強不可用
+	NanoDoc: file content changed	NanoDoc：檔案內容已變更
+	NanoDoc: file content changed (unsaved)	NanoDoc：檔案內容已變更（未儲存）
+	“{name}” changed on disk and was reloaded. Right-click NanoDoc to reparse.	「{name}」內容已變更並自動重新載入，右鍵 NanoDoc 可重新解析。
+	“{name}” changed on disk and was reloaded.	「{name}」內容已變更並自動重新載入。
+	Saved “{name}”. File content changed; right-click NanoDoc to reparse.	已儲存「{name}」。檔案內容已變更，右鍵 NanoDoc 可重新解析。
+	NanoDoc: unsupported	NanoDoc：不支援此文件
+	NanoDoc: invalid document	NanoDoc：文件格式有誤
+	NanoDoc: encrypted document	NanoDoc：文件已加密
+	NanoDoc: upload limit reached	NanoDoc：上傳次數受限
+	NanoDoc: file too large	NanoDoc：檔案過大
+	NanoDoc: access denied	NanoDoc：無存取權限
+	NanoDoc: sign-in expired	NanoDoc：登入已失效
+	NanoDoc: upload failed	NanoDoc：上傳失敗
+	NanoDoc: download failed	NanoDoc：下載失敗
+	NanoDoc: timed out	NanoDoc：解析逾時
+	NanoDoc: invalid results	NanoDoc：結果不可用
+	NanoDoc: size limit exceeded	NanoDoc：內容超限
+	NanoDoc: stopped	NanoDoc：已中斷
+	NanoDoc: parsing failed	NanoDoc：解析失敗
 
 # Classified NanoDoc block preparation failures.
 	NanoDoc data error: {reason}. Existing reading data is retained.	NanoDoc 資料有誤：{reason}。保留現有閱讀資料。
@@ -2587,7 +2650,7 @@ animation effects	Off	關
 	NanoDoc computation limit exceeded: {reason}. Existing reading data is retained.	NanoDoc 計算工作量超限：{reason}。保留現有閱讀資料。
 	NanoDoc memory limit exceeded: {reason}. Existing reading data is retained.	NanoDoc 記憶體超限：{reason}。保留現有閱讀資料。
 	PDF page geometry error: {reason}. Existing reading data is retained.	PDF 頁面幾何異常：{reason}。保留現有閱讀資料。
-	missing result.json	缺少 result.json
+	missing result.json	結果不完整
 	no usable page-linked text or layout	沒有可關聯頁碼的有效文字或版面
 	unsupported per-location rotation	不支援區塊旋轉資料
 	invalid page rotation	頁面旋轉資料無效
@@ -2606,6 +2669,14 @@ animation effects	Off	關
 	32 MiB of element data	解析內容資料上限為 32 MiB
 	32 MiB per document	每份文件上限為 32 MiB
 	64 MiB per session	目前工作階段上限為 64 MiB
+	ZIP download exceeds 32 MiB	結果壓縮包超過 32 MiB
+	ZIP contains too many entries	結果壓縮包內檔案過多
+	ZIP size overflow	結果壓縮包體積異常
+	ZIP expands beyond the uncompressed budget	結果解壓後超過大小上限
+	result payload exceeds its byte budget	解析結果資料超過大小上限
+	HTTP response exceeds its byte budget	服務回傳資料超過大小上限
+	ZIP entry count or volume format is not supported	結果壓縮包項目超限或格式不支援
+	ZIP directory offset overflow	結果壓縮包目錄索引異常
 
 # NanoDoc element copying.
 	NanoDoc: sign in for block copying	NanoDoc：登入以複製完整內容
@@ -2613,6 +2684,7 @@ animation effects	Off	關
 	NanoDoc: block copying available (cached)	NanoDoc：可複製完整內容（快取）
 	NanoDoc: native text selection	NanoDoc：原生文字選取
 	Show NanoDoc layout blocks	顯示 NanoDoc 內容區域
+	NanoDoc layout blocks were hidden for PDF editing.	已關閉 NanoDoc 內容區域顯示，以便編輯 PDF。
 
 # NanoDoc copy actions by content type.
 	Copy entire table	複製整個表格
@@ -2632,3 +2704,45 @@ animation effects	Off	關
 	Couldn't restore the saved NanoDoc sign-in: {e}. Sign in again to continue.	無法恢復已儲存的 NanoDoc 登入狀態：{e}。請重新登入後繼續。
 	the NanoDoc service has changed; the previous saved sign-in was cleared	NanoDoc 服務環境已變更，原登入狀態已清除
 	the NanoDoc service has changed, but the previous saved sign-in could not be removed	NanoDoc 服務環境已變更，但無法清除原來儲存的登入資訊
+
+# Copy and NanoDoc prompts.
+	Copied	已複製
+	Copied with reduced formatting: {reason}	已複製，但部分格式不可用：{reason}
+	Copy interrupted; copy again	複製已中斷，請重試
+	Could not copy: {reason}	無法複製：{reason}
+	Text is still loading; copy again when it is ready	文字仍在載入中，請稍後再試複製
+	Could not start the copy worker: {error}	無法啟動複製工作：{error}
+	Overlay display limit reached; zoom in to inspect fewer boxes.	已達區域框顯示上限；請放大檢視以減少顯示數量。
+	NanoDoc page enhancement	NanoDoc 頁面增強
+	NanoDoc: enhancement processing	NanoDoc：增強處理中
+	Sign in to NanoDoc	登入 NanoDoc
+	Sign out of NanoDoc	登出 NanoDoc
+	After sign-in, saved PDFs are sent to NanoDoc for complete paragraph and table copying using your account. Native selection remains available.	登入後，將使用您的帳號向 NanoDoc 上傳已儲存的 PDF，以複製完整段落與表格。原生選取始終可用。
+	Your NanoDoc sign-in is stored only in NanoPDF's local data folder. Click the NanoDoc icon again to disable enhancement. Native selection remains available.	登入狀態僅儲存在 NanoPDF 的本機資料目錄中。再次點擊 NanoDoc 圖示即可關閉增強。原生選取始終可用。
+	Could not start NanoDoc login. Please try again.	無法啟動 NanoDoc 登入，請重試。
+	NanoDoc login stopped. Refresh to try again.	NanoDoc 登入已停止，請重新整理後重試。
+	Signed in to NanoDoc. Page enhancement is on.	已登入 NanoDoc，頁面增強已開啟。
+	Signed out of NanoDoc. Page enhancement is off.	已登出 NanoDoc，頁面增強已關閉。
+	Couldn't update the saved NanoDoc sign-in: {e}. Page enhancement still works for this session.	無法更新已儲存的 NanoDoc 登入狀態：{e}。頁面增強在本次工作階段中仍可使用。
+	Couldn't remove the saved NanoDoc sign-in: {e}	無法刪除已儲存的 NanoDoc 登入狀態：{e}
+	Reparse current file (creates a new task)	重新解析目前檔案（會建立新任務）
+	Save the current file before reparsing with NanoDoc.	請先儲存目前檔案，再使用 NanoDoc 重新解析。
+	Clear NanoDoc cached results	清理 NanoDoc 解析快取
+	NanoDoc cache cleanup could not start	無法啟動 NanoDoc 快取清理
+	NanoDoc cached results and task receipts cleared	已清理 NanoDoc 解析快取與任務記錄
+	NanoDoc cached results and task receipts cleared; busy tasks retained	已清理 NanoDoc 解析快取與任務記錄，進行中的任務已保留
+	Open the NanoDoc website	開啟 NanoDoc 官網
+	Opening the NanoDoc website…	正在開啟 NanoDoc 官網…
+	Couldn't open the NanoDoc website. Please try again.	無法開啟 NanoDoc 官網，請重試。
+	Opening the NanoDoc website requires the desktop app	請使用桌面應用程式開啟 NanoDoc 官網
+	NanoDoc account	NanoDoc 帳號
+	NanoDoc resources	NanoDoc 資源
+	NanoDoc service documentation and the upstream open-source community.	NanoDoc 服務文件與上游開源社群。
+	NanoPDF updates	NanoPDF 更新
+	Updates are not configured for this NanoPDF build. It will not download or install upstream releases.	目前 NanoPDF 建置未設定更新功能，不會下載或安裝上游發行版本。
+	NanoDoc website	NanoDoc 官網
+	Retry	重試
+
+# Save blocked (locked / access denied / read-only) toast.
+	Couldn't save “{name}”: the file is read-only. Remove the read-only attribute or use Save as… ({e})	無法儲存「{name}」：檔案為唯讀，請取消唯讀屬性或使用「另存新檔…」（{e}）
+	Couldn't save “{name}”: the file may be open in another app (such as WPS) or lack write permission. Close it and retry, or use Save as… ({e})	無法儲存「{name}」：檔案可能正被其他程式（如 WPS）佔用或缺少寫入權限，請關閉佔用程式後重試或使用「另存新檔…」（{e}）

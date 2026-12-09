@@ -183,6 +183,14 @@ impl NanoDocSelection {
         if block.text.trim().is_empty() {
             return Err(crate::clipboard::ClipboardError::EmptySelection);
         }
+        if crate::clipboard::math::is_formula_kind(&block.kind) {
+            let segments = crate::clipboard::math::normalize_formula_block(&block.text);
+            return Ok(vec![crate::clipboard::ClipboardFragment::Rich(segments)]);
+        }
+        if crate::clipboard::math::has_inline_math(&block.text) {
+            let segments = crate::clipboard::math::split_inline_math(&block.text);
+            return Ok(vec![crate::clipboard::ClipboardFragment::Rich(segments)]);
+        }
         Ok(vec![crate::clipboard::ClipboardFragment::Text(block.text.to_string())])
     }
     pub fn table_count(&self) -> usize {
@@ -230,20 +238,36 @@ impl NanoDocJob {
 
     /// Run on a worker while the host observes cache/upload/parse/download stages.
     pub fn run_cached_with_progress(self, progress: nanodoc_client::ParseProgress) -> Result<CachedParse, String> {
+        self.run_cached_detailed_with_progress(progress).map_err(|error| error.message)
+    }
+
+    /// Variant of [`Self::run_cached_with_progress`] preserving structured failure details.
+    pub fn run_cached_detailed_with_progress(self, progress: nanodoc_client::ParseProgress) -> Result<CachedParse, nanodoc_client::ParseError> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let client = if let Some(auth) = self.auth {
                 nanodoc_client::NanoDocClient::new_with_auth(&self.settings.base_url, auth)
             } else {
                 nanodoc_client::NanoDocClient::new(self.settings.base_url, self.settings.access_token)
             };
-            let client = client.map_err(|error| error.to_string())?.with_progress(progress);
+            let client = client
+                .map_err(|error| nanodoc_client::ParseError::from_client(nanodoc_client::ParseStage::Preparing, &error, error.to_string()))?
+                .with_progress(progress);
             if let Some((cache, scope, force)) = self.cache {
-                cache.parse(&client, self.bytes, &self.filename, &scope, force)
+                cache.parse_detailed(&client, self.bytes, &self.filename, &scope, force)
             } else {
-                client.parse_snapshot_blocking(self.bytes, &self.filename).map(CachedParse::from).map_err(|error| error.to_string())
+                client
+                    .parse_snapshot_blocking(self.bytes, &self.filename)
+                    .map(CachedParse::from)
+                    .map_err(|error| nanodoc_client::ParseError::from_client(client.stage(), &error, error.to_string()))
             }
         }))
-        .unwrap_or_else(|_| Err("NanoDoc worker failed; native selection is retained".into()))
+        .unwrap_or_else(|_| {
+            Err(nanodoc_client::ParseError {
+                stage: nanodoc_client::ParseStage::Preparing,
+                kind: nanodoc_client::ParseErrorKind::WorkerPanicked,
+                message: "NanoDoc worker failed; native selection is retained".into(),
+            })
+        })
     }
 }
 

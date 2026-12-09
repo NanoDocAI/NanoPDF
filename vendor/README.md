@@ -6,6 +6,32 @@ The retained winit window example uses the attributed Lucide mouse-pointer icon
 from `assets/icons/` as a data URL for its web cursor, replacing random photos
 from an external service. It introduces no downloaded cursor artwork.
 
+## NanoPDF scan minification
+
+`hayro::RenderSettings::smooth_image_minification` is off by default. NanoPDF's
+`RenderConfig::on_screen` enables it for ordinary opaque raster images at least
+256 pixels on both sides, with no explicit `/Interpolate` or `/I` hint. It uses
+the existing bounded Catmull-Rom pre-resampling and device-pixel snapping when
+shrinking without enlarging either axis. Solid-painted standalone 1-bit scan
+stencils also opt in when their longest side is at least 256 pixels, covering
+short MRC text strips. Their colour and coverage are filtered together, with
+paint opacity applied once. Explicit hints, small images, attached masks,
+pattern-painted stencils, annotations, patterns and Type 3 glyphs retain sampling.
+Decoded cache entries are unchanged; the policy is applied to each draw's owned
+data. Printing and default exports/OCR retain their original policy.
+
+Coverage: `nanopdf-render`'s `raster::tests::screen_scan_minification_*` checks thin
+strokes in gray/RGB, explicit hints, masks, small images, native/enlarged pixels,
+print tags, rotated tiles and large images in Type 3 glyphs/patterns. The
+`screen_stencil_scan_minification_*` tests cover 1-bit layers/strips, colour,
+opacity, hints, print/native/enlarged sampling, rotated tiles, patterned paint
+and annotations; the Type 3/pattern image tests exercise both raster and stencil.
+The public `page_render.smooth_images` path is covered by
+`scan_minification::page_render_can_preview_scan_smoothing_without_changing_output_or_document`
+and its `page_render_can_preview_stencil_smoothing_without_changing_output_or_document`
+counterpart in the automation integration tests. `StencilImage::stream` exposes
+sampling hints without decoding; no decoder or cache entry is changed.
+
 ## Window-stack provenance after the egui 0.37 migration
 
 The checked-in, resolved Cargo graph pins `winit` to storytold/winit

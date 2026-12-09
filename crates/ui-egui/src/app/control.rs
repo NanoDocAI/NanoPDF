@@ -451,6 +451,7 @@ impl NanoPdfApp {
             }
             (other, _) => return Err(format!("unknown option {other}")),
         }
+        self.hide_nanodoc_layout_while_editing();
         Ok(())
     }
 }

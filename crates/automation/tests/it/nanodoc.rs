@@ -462,7 +462,7 @@ fn nanodoc_cache_tools_reuse_reopened_and_restarted_files_and_confine_cache_path
     assert!(restarted.call("nanodoc_cache", &json!({"action":"status","path":"ignored"})).is_err());
     let cleared = call(&mut restarted, "nanodoc_cache", json!({"action":"clear"}));
     assert_eq!(cleared["results"], 0);
-    assert_eq!(cleared["task_receipts"], 1);
+    assert_eq!(cleared["task_receipts"], 0);
     call(&mut restarted, "nanodoc_clear", json!({"doc":doc}));
     assert_eq!(call(&mut restarted, "nanodoc_select", json!({"doc":doc,"page":1})), before);
     let requests: Vec<_> = gateway.requests.try_iter().collect();
@@ -674,4 +674,28 @@ fn whole_element_copy_does_not_repeat_one_html_payload_at_multiple_locations() {
         assert_eq!(copy["plain_text"], "A\tB");
         assert_eq!(copy["html"].as_str().unwrap().matches("<table").count(), 1);
     }
+}
+
+#[test]
+fn nanodoc_formula_copy_produces_readable_unicode_math_and_wps_compatible_html() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("input.pdf"), fixture()).unwrap();
+    let gateway = Gateway::new(json!({"items":[
+        {"type":"formula","latex":r"$$H_{\text{AKLT}} = \sum_i \frac{1}{2} \mathbf{S}_i \cdot \mathbf{S}_{i+1}$$","locations":[{"page":1,"box":[10,10,180,40]}]},
+        {"type":"paragraph","text":r"Spin-$1$ chain with $10^{-4}$ perturbation and $100 to $200 price.","locations":[{"page":1,"box":[10,50,180,80]}]}
+    ]}));
+    let mut a = Automation::new().with_root(root.path()).unwrap().with_nanodoc_settings(gateway.settings.clone());
+    let doc = call(&mut a, "doc_open", json!({"path":"input.pdf"}))["doc"].clone();
+    call(&mut a, "nanodoc_parse", json!({"doc":doc,"accept_upload":true}));
+
+    let formula = call(&mut a, "nanodoc_copy_element", json!({"doc":doc,"element":1}));
+    assert_eq!(formula["plain_text"], "H_AKLT = ∑ᵢ 1/2 Sᵢ · Sᵢ₊₁");
+    assert!(formula["html"].as_str().unwrap().contains("H<sub>AKLT</sub> = ∑<sub>i</sub> 1/2 <b>S</b><sub>i</sub> · <b>S</b><sub>i+1</sub>"));
+    assert!(formula["rtf"].as_str().unwrap().contains("{\\b S}{\\sub i}"));
+    assert!(formula["markup"].as_str().unwrap().starts_with("<math "));
+    assert_eq!(formula["diagnostics"], json!([]));
+
+    let paragraph = call(&mut a, "nanodoc_copy_element", json!({"doc":doc,"element":2}));
+    assert_eq!(paragraph["plain_text"], "Spin-1 chain with 10⁻⁴ perturbation and $100 to $200 price.");
+    assert!(paragraph["html"].as_str().unwrap().contains("10<sup>-4</sup> perturbation and $100 to $200 price."));
 }

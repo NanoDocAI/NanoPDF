@@ -450,6 +450,7 @@ fn wrapped_lines(ui: &egui::Ui, text: &str, font: &egui::FontId, width: f32, tru
 
 /// Transient message at the bottom centre.
 pub fn toast(app: &mut NanoPdfApp, ctx: &egui::Context) {
+    app.clear_stale_doc_toast();
     // A form script message waiting its turn takes the toast once it is free.
     if app.toast.is_none() {
         app.toast_script = None;
@@ -463,6 +464,7 @@ pub fn toast(app: &mut NanoPdfApp, ctx: &egui::Context) {
     app.toast = Some((msg.clone(), start));
     if now - start > 3.5 {
         app.toast = None;
+        app.toast_doc = None;
         app.toast_script = None;
         // Shown its time: a left-out count it said is done.
         app.toast_dropped = 0;

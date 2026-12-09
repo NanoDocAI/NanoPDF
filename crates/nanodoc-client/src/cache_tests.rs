@@ -300,7 +300,7 @@ fn unusable_result_archives_are_reparsed_instead_of_repeatedly_downloaded() {
 }
 
 #[test]
-fn damaged_results_and_cache_clear_redownload_the_existing_task() {
+fn damaged_results_redownload_existing_task_and_cache_clear_drops_receipts() {
     let directory = Directory::new();
     let server = Server::new(vec![completed(), result(), completed(), result(), completed(), result(), completed(), result()]);
     let client = server.client();
@@ -317,11 +317,22 @@ fn damaged_results_and_cache_clear_redownload_the_existing_task() {
     let recovered = directory.cache().parse(&client, snapshot(), "cached.pdf", "account", false).unwrap();
     assert_eq!(recovered.source, "resumed");
     assert!(recovered.warning.is_some());
+    assert_eq!(uploads(&server.requests.try_iter().collect::<Vec<_>>()), 1);
     assert_eq!(cache.clear().unwrap(), 0);
     assert_eq!(cache.status().unwrap()["results"], 0);
-    assert_eq!(cache.status().unwrap()["task_receipts"], 1);
-    assert_eq!(cache.parse(&client, snapshot(), "cached.pdf", "account", false).unwrap().source, "resumed");
+    assert_eq!(cache.status().unwrap()["task_receipts"], 0);
+    assert_eq!(cache.parse(&client, snapshot(), "cached.pdf", "account", false).unwrap().source, "uploaded");
     assert_eq!(uploads(&server.requests.try_iter().collect::<Vec<_>>()), 1);
+
+    let memory = NanoDocCache::default();
+    let mem_server = Server::new(vec![completed(), result(), completed(), result()]);
+    let mem_client = mem_server.client();
+    assert_eq!(memory.parse(&mem_client, snapshot(), "cached.pdf", "account", false).unwrap().source, "uploaded");
+    assert_eq!(memory.clear().unwrap(), 0);
+    assert_eq!(memory.status().unwrap()["results"], 0);
+    assert_eq!(memory.status().unwrap()["task_receipts"], 0);
+    assert_eq!(memory.parse(&mem_client, snapshot(), "cached.pdf", "account", false).unwrap().source, "uploaded");
+    assert_eq!(uploads(&mem_server.requests.try_iter().collect::<Vec<_>>()), 2);
 }
 
 #[test]

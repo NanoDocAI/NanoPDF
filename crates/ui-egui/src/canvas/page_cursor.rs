@@ -36,13 +36,25 @@ pub(crate) enum Layer {
     Handle,
     /// An open editor: a paragraph being typed in, a picture being cropped.
     Editor,
+    /// Viewer controls painted over page content, such as the NanoDoc copy button.
+    Overlay,
     /// A drag in progress: what is dragged keeps its cursor until the release.
     Drag,
 }
 
 /// Every layer, bottom first.
-const LAYERS: [Layer; 9] =
-    [Layer::ToolArea, Layer::Text, Layer::Link, Layer::Comment, Layer::Field, Layer::Placed, Layer::Handle, Layer::Editor, Layer::Drag];
+const LAYERS: [Layer; 10] = [
+    Layer::ToolArea,
+    Layer::Text,
+    Layer::Link,
+    Layer::Comment,
+    Layer::Field,
+    Layer::Placed,
+    Layer::Handle,
+    Layer::Editor,
+    Layer::Overlay,
+    Layer::Drag,
+];
 
 impl Layer {
     /// Whether a press with `tool` acts on what lies on this layer, so that the layer's claims
@@ -54,7 +66,7 @@ impl Layer {
         match self {
             Layer::Link => matches!(tool, QuickTool::Select | QuickTool::Link),
             Layer::Comment => tool == QuickTool::Select,
-            Layer::ToolArea | Layer::Text | Layer::Field | Layer::Placed | Layer::Handle | Layer::Editor | Layer::Drag => true,
+            Layer::ToolArea | Layer::Text | Layer::Field | Layer::Placed | Layer::Handle | Layer::Editor | Layer::Overlay | Layer::Drag => true,
         }
     }
 }
@@ -208,7 +220,7 @@ mod tests {
     #[test]
     fn the_other_layers_count_for_every_tool() {
         for tool in tools() {
-            for layer in [Layer::ToolArea, Layer::Text, Layer::Field, Layer::Placed, Layer::Handle, Layer::Editor, Layer::Drag] {
+            for layer in [Layer::ToolArea, Layer::Text, Layer::Field, Layer::Placed, Layer::Handle, Layer::Editor, Layer::Overlay, Layer::Drag] {
                 assert!(layer.reached_by(tool), "{layer:?} for {tool:?}");
             }
         }

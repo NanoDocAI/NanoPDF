@@ -74,7 +74,7 @@ only the requested source into temporary rows/spans, joining explicit page parts
 - `NanoDocCache` retains block results/tasks by snapshot/account/gateway.
   Identities start with `blocks-v1-`; account login storage stays
   separate. Per-key worker/file locks coalesce tabs/processes. Current receipts
-  survive result eviction/clear; explicit force parse replaces the current task.
+  survive result eviction; clear removes both results and receipts, and explicit force parse replaces the current task.
 - `ParseProgress` reports preparation, upload, parsing and download to callers.
   Upload/result requests allow ten minutes; polling/results share an hour deadline.
   The account, transport and cache remain UI-independent and opt-in.

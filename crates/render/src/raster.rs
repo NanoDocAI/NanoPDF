@@ -83,6 +83,10 @@ pub struct RenderConfig {
     /// viewer and preview rasters: exports, printing and OCR render without it, so nothing drawn with an
     /// installed font is saved or printed (AGENTS.md §1.2, §1.4).
     pub system_fonts: bool,
+    /// Antialias large opaque images and solid-painted scan stencils without an explicit
+    /// interpolation hint when minified.
+    /// Enabled for screen viewing; off by default for exports, printing and OCR.
+    pub smooth_image_minification: bool,
     /// Steps of JBIG2 decoding a render may take across the page's images, instead of the usual
     /// `hayro_syntax::MAX_PAGE_JBIG2_WORK`. Those past it aren't drawn, like an image that can't
     /// be decoded.
@@ -91,12 +95,13 @@ pub struct RenderConfig {
 
 impl RenderConfig {
     /// This configuration for a raster that is only shown on screen (the viewer, Combine
-    /// thumbnails, figure previews): installed CJK faces may draw fonts the PDF doesn't embed.
+    /// thumbnails, figure previews): antialias minified scans, and let installed CJK faces draw
+    /// fonts the PDF doesn't embed.
     /// Never use it for anything that can be saved, printed, recognised or returned to an agent
     /// (AGENTS.md §1.2, §1.4).
     #[must_use]
     pub fn on_screen(self) -> Self {
-        Self { system_fonts: true, ..self }
+        Self { system_fonts: true, smooth_image_minification: true, ..self }
     }
 
     /// Build interpreter settings with layer and comment preferences and a font resolver that
@@ -394,6 +399,7 @@ fn render_page<'a>(
             None => (WHITE, None),
         };
         let bg_color = if config.transparent { TRANSPARENT } else { bg_color };
+        let smooth_image_minification = config.smooth_image_minification && req.tag & PRINT_TAG == 0;
         let rs = match req.tile {
             // Tiles are bounded by construction, so the page itself may be arbitrarily large.
             Some(t) => {
@@ -408,6 +414,7 @@ fn render_page<'a>(
                     y_offset: t.y as f32,
                     bg_color,
                     color_replacement,
+                    smooth_image_minification,
                 }
             }
             None => {
@@ -429,6 +436,7 @@ fn render_page<'a>(
                     height: Some(side(h)),
                     bg_color,
                     color_replacement,
+                    smooth_image_minification,
                     ..Default::default()
                 }
             }
