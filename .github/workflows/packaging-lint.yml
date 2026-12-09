@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   lint:
-    uses: storytold/craft-common-actions/.github/workflows/packaging-lint.yml@b2726eb1defb6eccdfad920cc6988e1e3ec1c3c9
+    uses: storytold/craft-common-actions/.github/workflows/packaging-lint.yml@18fba6c22626f6eab1745e9059375e57a446eb45
 
   windows-install-policy:
     timeout-minutes: 10
