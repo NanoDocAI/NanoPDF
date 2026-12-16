@@ -122,7 +122,10 @@ impl NanoPdfApp {
                     "js-console" => Some(Dialog::JsConsole),
                     "document-js" => Some(Dialog::DocumentJs),
                     "preferences" => Some(Dialog::Preferences),
-                    "compare-files" => Some(Dialog::CompareFiles),
+                    "compare-files" => {
+                        self.open_compare_dialog();
+                        self.dialog
+                    }
                     "action-wizard" => Some(Dialog::ActionWizard),
                     "pdfa" => Some(Dialog::PdfA),
                     "signature" => Some(Dialog::Signature),
@@ -169,21 +172,37 @@ impl NanoPdfApp {
                 "off" => self.disable_nanodoc(),
                 "cancel" => self.nanodoc_account_ui.cancel_login(),
                 "reparse" => self.reparse_nanodoc_current_file()?,
+                "clear-cache" => self.clear_nanodoc_cache_for(super::nanodoc::ClearCacheTarget::All),
                 "on" if self.nanodoc_account_ui.signed_in() => {
                     if !self.nanodoc_settings.is_enabled() {
+                        self.toggle_nanodoc();
+                    } else if let Some((_, id)) = self.active_ids()
+                        && !self.nanodoc_enabled_for(id)
+                    {
                         self.toggle_nanodoc();
                     }
                 }
                 "on" => return Err("sign in to NanoDoc first (nanodoc login)".into()),
-                _ => return Err("nanodoc must be toggle, login, browser, google, logout, on, off, cancel or reparse".into()),
+                _ => return Err("nanodoc must be toggle, login, browser, google, logout, on, off, cancel, reparse or clear-cache".into()),
             },
-            ("nanodoc-overlay", _) => {
-                self.nanodoc_overlay = match value {
+            ("nanodoc-auto-enable", _) => {
+                self.nanodoc_auto_enable = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("nanodoc-auto-enable must be on or off".into()),
+                };
+            }
+            ("nanodoc-overlay", Some(v)) => {
+                v.nanodoc_overlay = match value {
                     "on" => true,
                     "off" => false,
                     _ => return Err("nanodoc-overlay must be on or off".into()),
                 };
             }
+            ("nanodoc-overlay", None) => match value {
+                "on" | "off" => {}
+                _ => return Err("nanodoc-overlay must be on or off".into()),
+            },
             ("page", Some(v)) => v.go_to_page(value.parse::<usize>().map_err(|e| e.to_string())?.saturating_sub(1)),
             ("zoom", Some(v)) => v.set_zoom(DocView::parse_zoom_percent(value).ok_or("zoom must be a percentage above 0")?),
             ("layout", Some(v)) => {

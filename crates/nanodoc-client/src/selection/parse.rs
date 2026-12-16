@@ -33,21 +33,33 @@ struct Parser {
     layout_pages: std::collections::BTreeSet<usize>,
 }
 
+pub fn parse_page_rotations(value: &Value) -> Result<std::collections::BTreeMap<usize, f32>, SelectionError> {
+    let mut rotations = std::collections::BTreeMap::new();
+    let Some(pages) = value.get("page_info").or_else(|| value.get("data").and_then(|d| d.get("page_info"))).and_then(Value::as_object) else {
+        return Ok(rotations);
+    };
+    if pages.len() > MAX_PAGES {
+        return Err(SelectionError::Limit("4096 pages"));
+    }
+    for (key, info) in pages {
+        let Some(page) = key.parse::<usize>().ok().and_then(|page| page.checked_sub(1)).filter(|page| *page < 100_000) else {
+            continue;
+        };
+        if let Some(value) = info.get("rotation") {
+            let angle = json_number(value).filter(|angle| angle.abs() <= 3600.0).ok_or(SelectionError::Geometry("invalid page rotation"))?;
+            rotations.insert(page, angle.rem_euclid(360.0));
+        }
+    }
+    Ok(rotations)
+}
+
 pub(super) fn document(value: &Value) -> Result<Option<SelectionDocument>, SelectionError> {
     let mut parser = Parser::default();
+    parser.out.page_rotations = parse_page_rotations(value)?;
     if let Some(pages) = value.get("page_info").and_then(Value::as_object) {
-        if pages.len() > MAX_PAGES {
-            return Err(SelectionError::Limit("4096 pages"));
-        }
-        for (key, info) in pages {
-            parser.visit()?;
-            let Some(page) = key.parse::<usize>().ok().and_then(|page| page.checked_sub(1)).filter(|page| *page < 100_000) else {
-                continue;
-            };
-            if let Some(value) = info.get("rotation") {
-                let angle = json_number(value).filter(|angle| angle.abs() <= 3600.0).ok_or(SelectionError::Geometry("invalid page rotation"))?;
-                parser.out.page_rotations.insert(page, angle.rem_euclid(360.0));
-            }
+        parser.work = parser.work.saturating_add(pages.len());
+        if parser.work > MAX_WORK {
+            return Err(SelectionError::WorkLimit("500000 JSON nodes"));
         }
     }
     parser.walk(value, None, 0)?;

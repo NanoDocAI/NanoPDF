@@ -6,6 +6,8 @@ use zip::write::SimpleFileOptions;
 
 #[path = "cache_tests.rs"]
 mod cache;
+#[path = "diff_tests.rs"]
+mod diff_tests;
 
 const TEST_KEY: &str = "oat_local-test-not-a-credential";
 

@@ -48,6 +48,12 @@ impl nanodoc_client::RefreshTokenStore for SavedRefreshTokenStore {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum NanoDocContextMenu {
+    PageEnhancement { enabled: bool },
+    Compare { enabled: bool, show_recompare: bool, in_workspace: bool },
+}
+
 enum LoginEvent {
     Selected(nanodoc_client::LoginSelection),
     Browser(String),
@@ -193,9 +199,12 @@ impl NanoPdfApp {
     }
 
     pub(crate) fn nanodoc_toolbar_button(&mut self, ui: &mut egui::Ui) {
-        let enabled = self.nanodoc_settings.is_enabled();
         let signed_in = self.nanodoc_account_ui.signed_in();
         let active = self.active_ids();
+        let enabled = match active {
+            Some((_, id)) => self.nanodoc_enabled_for(id),
+            None => self.nanodoc_settings.is_enabled(),
+        };
         let failure = active.map(|(_, id)| id).and_then(|id| self.nanodoc_failure(id)).cloned();
         let enhanced = active.is_some_and(|(index, id)| {
             self.views.get(index).is_some_and(|view| self.nanodoc_document(id).is_some_and(|layer| !layer.layout_regions(view.current).is_empty()))
@@ -258,10 +267,15 @@ impl NanoPdfApp {
         if response.clicked() {
             self.toggle_nanodoc();
         }
+        self.nanodoc_context_menu(&response, NanoDocContextMenu::PageEnhancement { enabled });
+    }
+
+    pub(crate) fn nanodoc_context_menu(&mut self, response: &egui::Response, mode: NanoDocContextMenu) {
         let mut sign_in = false;
         let mut sign_out = false;
         let mut clear_cache = false;
         let mut reparse = false;
+        let mut recompare = false;
         response.context_menu(|ui| {
             if let Some(name) = self.nanodoc_account_ui.account.as_ref().and_then(NanoDocAccountSession::display_name) {
                 let label = match name {
@@ -273,12 +287,23 @@ impl NanoPdfApp {
                 ui.separator();
             }
             if self.nanodoc_account_ui.signed_in() {
-                if ui
-                    .add_enabled(enabled && self.active_ids().is_some(), egui::Button::new(tl!("Reparse current file (creates a new task)")))
-                    .clicked()
-                {
-                    reparse = true;
-                    ui.close();
+                match mode {
+                    NanoDocContextMenu::PageEnhancement { enabled } => {
+                        if ui
+                            .add_enabled(enabled && self.active_ids().is_some(), egui::Button::new(tl!("Reparse current file (creates a new task)")))
+                            .clicked()
+                        {
+                            reparse = true;
+                            ui.close();
+                        }
+                    }
+                    NanoDocContextMenu::Compare { enabled, show_recompare, .. } => {
+                        if show_recompare && self.active_compare().is_some() && ui.add_enabled(enabled, egui::Button::new(tl!("Recompare"))).clicked()
+                        {
+                            recompare = true;
+                            ui.close();
+                        }
+                    }
                 }
                 if ui.button(tl!("Sign out of NanoDoc")).clicked() {
                     sign_out = true;
@@ -295,23 +320,97 @@ impl NanoPdfApp {
             }
         });
         if sign_in {
+            match mode {
+                NanoDocContextMenu::PageEnhancement { .. } => {
+                    if let Some((index, _)) = self.active_ids()
+                        && let Some(view) = self.views.get_mut(index)
+                    {
+                        view.pending_nanodoc_login_enable = true;
+                    }
+                }
+                NanoDocContextMenu::Compare { in_workspace, .. } => {
+                    if in_workspace && let Some(sess) = self.active_compare_session_mut() {
+                        sess.pending_login_enable = true;
+                    }
+                    self.compare_draft.pending_login_enable = true;
+                }
+            }
             self.start_nanodoc_login();
         }
         if sign_out {
             self.sign_out_nanodoc();
         }
         if clear_cache {
-            self.clear_nanodoc_cache();
+            let target = match mode {
+                NanoDocContextMenu::PageEnhancement { .. } => self
+                    .active_ids()
+                    .map_or(crate::app::nanodoc::ClearCacheTarget::All, |(_, id)| crate::app::nanodoc::ClearCacheTarget::Document(id)),
+                NanoDocContextMenu::Compare { in_workspace: true, .. } => {
+                    self.active_compare_session().map_or(crate::app::nanodoc::ClearCacheTarget::All, |sess| {
+                        crate::app::nanodoc::ClearCacheTarget::Compare { host_id: sess.host_id }
+                    })
+                }
+                NanoDocContextMenu::Compare { in_workspace: false, .. } => crate::app::nanodoc::ClearCacheTarget::All,
+            };
+            self.clear_nanodoc_cache_for(target);
         }
         if reparse && let Err(error) = self.reparse_nanodoc_current_file() {
             self.notify(error);
+        }
+        if recompare
+            && let Some(session) = self.active_compare_session()
+            && let Some(cmp) = &session.state
+        {
+            let (host, old, new) = (session.host_id, cmp.old, cmp.new);
+            self.recompare_pair_for(host, old, new);
         }
     }
 
     pub(crate) fn toggle_nanodoc(&mut self) {
         if self.nanodoc_account_ui.account.as_ref().is_some_and(NanoDocAccountSession::reauthentication_required) {
+            let active = self.active_ids();
             self.sign_out_nanodoc();
+            if let Some((index, _)) = active
+                && let Some(view) = self.views.get_mut(index)
+            {
+                view.pending_nanodoc_login_enable = true;
+            }
             self.start_nanodoc_login();
+            return;
+        }
+        if let Some((index, id)) = self.active_ids() {
+            if self.nanodoc_enabled_for(id) {
+                if let Some(view) = self.views.get_mut(index) {
+                    view.nanodoc_enabled = false;
+                    view.nanodoc_overlay = false;
+                }
+                self.clear_nanodoc_layer(id);
+            } else if self.nanodoc_settings.is_enabled() {
+                if let Some(view) = self.views.get_mut(index) {
+                    view.nanodoc_enabled = true;
+                }
+                if let Some(path) = self.session.get(id).and_then(|doc| doc.path.clone()) {
+                    self.start_nanodoc_parse(id, &path);
+                }
+            } else if let Some(account) = self.nanodoc_account_ui.account.as_mut().filter(|account| account.signed_in()) {
+                if account.set_enabled(true).is_ok() {
+                    let mut settings = account.settings();
+                    settings.access_token = settings.access_token.trim().to_owned();
+                    self.nanodoc_settings = settings;
+                    self.persist_nanodoc_account();
+                    if let Some(view) = self.views.get_mut(index) {
+                        view.nanodoc_enabled = self.nanodoc_settings.is_enabled();
+                    }
+                    if let Some(path) = self.session.get(id).and_then(|doc| doc.path.clone()) {
+                        self.start_nanodoc_parse(id, &path);
+                    }
+                }
+            } else {
+                if let Some(view) = self.views.get_mut(index) {
+                    view.pending_nanodoc_login_enable = true;
+                }
+                self.start_nanodoc_login();
+            }
             return;
         }
         if self.nanodoc_settings.is_enabled() {
@@ -343,6 +442,17 @@ impl NanoPdfApp {
 
     pub(crate) fn start_nanodoc_login(&mut self) {
         self.start_nanodoc_login_attempt(false);
+    }
+
+    pub fn cancel_nanodoc_login(&mut self) {
+        for view in &mut self.views {
+            view.pending_nanodoc_login_enable = false;
+        }
+        self.compare_draft.pending_login_enable = false;
+        for sess in &mut self.compare_sessions {
+            sess.pending_login_enable = false;
+        }
+        self.nanodoc_account_ui.cancel_login();
     }
 
     pub(crate) fn start_nanodoc_google_login(&mut self) {
@@ -483,12 +593,49 @@ impl NanoPdfApp {
                 }
                 Some(Ok(LoginEvent::SignedIn(account))) if self.nanodoc_account_ui.open && !self.nanodoc_account_ui.signed_in() => {
                     let browser_login = account.auth().is_some();
-                    let settings = account.settings();
+                    let mut settings = account.settings();
+                    settings.access_token = settings.access_token.trim().to_owned();
+                    let mut pending_doc_ids: Vec<nanopdf_engine::DocId> = Vec::new();
+                    for view in &mut self.views {
+                        if std::mem::take(&mut view.pending_nanodoc_login_enable) {
+                            pending_doc_ids.push(view.id);
+                        }
+                    }
+                    let mut pending_hosts: Vec<(nanopdf_engine::DocId, nanopdf_engine::DocId, nanopdf_engine::DocId)> = Vec::new();
+                    for sess in &mut self.compare_sessions {
+                        if sess.pending_login_enable {
+                            sess.pending_login_enable = false;
+                            sess.nanodoc_enabled = true;
+                            let (old, new) = sess.state.as_ref().map_or((sess.old_id, sess.new_id), |c| (c.old, c.new));
+                            pending_hosts.push((sess.host_id, old, new));
+                        }
+                    }
+                    if self.compare_draft.pending_login_enable {
+                        self.compare_draft.pending_login_enable = false;
+                        if pending_hosts.is_empty() {
+                            self.compare_draft.nanodoc_enabled = true;
+                        }
+                    }
                     self.nanodoc_account_ui.cancel_login();
                     self.nanodoc_account_ui.account = Some(*account);
-                    self.set_nanodoc_settings(settings);
+                    if pending_doc_ids.is_empty() && pending_hosts.is_empty() {
+                        self.set_nanodoc_settings(settings);
+                    } else {
+                        self.nanodoc_settings = settings;
+                        for id in pending_doc_ids {
+                            if let Some(view) = self.views.iter_mut().find(|view| view.id == id) {
+                                view.nanodoc_enabled = self.nanodoc_settings.is_enabled();
+                            }
+                            if let Some(path) = self.session.get(id).and_then(|doc| doc.path.clone()) {
+                                self.start_nanodoc_parse(id, &path);
+                            }
+                        }
+                    }
                     self.persist_nanodoc_account();
                     self.nanodoc_account_ui.install_refresh_store();
+                    for (host, old, new) in pending_hosts {
+                        self.run_compare_pair_for(host, old, new);
+                    }
                     self.notify_tr("Signed in to NanoDoc. Page enhancement is on.");
                     if browser_login {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -516,9 +663,6 @@ impl NanoPdfApp {
 
     fn sign_out_nanodoc_inner(&mut self) -> Option<String> {
         self.nanodoc_account_ui.cancel_login();
-        let mut settings = self.nanodoc_settings.clone();
-        settings.access_token.clear();
-        self.set_nanodoc_settings(settings);
         let delete_error = self.nanodoc_account_ui.delete_saved_account().err();
         if let Some(mut account) = self.nanodoc_account_ui.account.take() {
             // Local sign-out takes effect before the optional remote revocation; never blocks UI.
@@ -526,6 +670,12 @@ impl NanoPdfApp {
                 let _ = account.sign_out();
             });
         }
+        let mut settings = self.nanodoc_settings.clone();
+        settings.access_token.clear();
+        self.set_nanodoc_settings(settings);
+        // `set_nanodoc_settings` returns early if enhancement was already off (`access_token` empty),
+        // so still fall back any active NanoDoc comparison when signing out.
+        self.fallback_compare_after_nanodoc_sign_out();
         delete_error
     }
 
@@ -598,7 +748,7 @@ impl NanoPdfApp {
         // the callback alive; Cancel, Escape, retry and timeout still end the attempt.
         let dismiss = modal.should_close() && !(browser_waiting && modal.backdrop_response.clicked());
         if cancel || dismiss {
-            self.nanodoc_account_ui.cancel_login();
+            self.cancel_nanodoc_login();
         } else if browser {
             self.start_nanodoc_browser_login();
         } else if reopen_browser && let Some(url) = self.nanodoc_account_ui.browser_url.clone() {

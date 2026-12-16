@@ -77,7 +77,6 @@ impl NanoPdfApp {
             nanodoc_account_ui: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_website_lookup: None,
-            nanodoc_overlay: false,
             views: Vec::new(),
             closed_tabs: Vec::new(),
             active: None,
@@ -141,6 +140,7 @@ impl NanoPdfApp {
             quit_session: None,
             reload_changed_files: true,
             show_secured_notice: true,
+            nanodoc_auto_enable: true,
             always_default_view: false,
             #[cfg(not(target_arch = "wasm32"))]
             watch: Default::default(),
@@ -154,6 +154,8 @@ impl NanoPdfApp {
             nanodoc_reparse_needed: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            nanodoc_diff_cache: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache_sources: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -226,7 +228,9 @@ impl NanoPdfApp {
             action_files_override: None,
             pdfa: Default::default(),
             compare_old: None,
-            compare: None,
+            compare_draft: Default::default(),
+            compare_sessions: Vec::new(),
+            compare_panel_tab: None,
             js_console: Default::default(),
             doc_js: Default::default(),
             a11y: a11y_ui::A11yState::default(),
@@ -409,6 +413,7 @@ impl NanoPdfApp {
     /// `true` while any open document still waits for page renders (used by headless capture).
     pub fn render_pending(&self) -> bool {
         self.views.iter().any(|v| v.render_pending())
+            || self.compare_sessions.iter().filter_map(|s| s.companion.as_ref()).any(|c| c.view.render_pending())
     }
 
     /// Check whether a tool group is pinned to Home.
@@ -502,7 +507,9 @@ impl eframe::App for NanoPdfApp {
             self.poll_nanodoc_login(ctx);
             self.poll_nanodoc_website();
             self.poll_pending_nanodoc(ctx);
+            self.poll_pending_compare(ctx);
         }
+        self.sync_compare_right_panel();
         self.check_restored_recent();
         // Chinese wants its own faces before the Japanese ones (one baseline per line).
         let cjk = theme::CjkPreference::for_language(lang.code());
@@ -644,6 +651,14 @@ impl eframe::App for NanoPdfApp {
                 view.auto_scroll.cancel();
             }
         }
+        for session in &mut self.compare_sessions {
+            if let Some(comp) = session.companion.as_mut() {
+                comp.view.objects.set_input_blocked(true);
+                if blocked {
+                    comp.view.auto_scroll.cancel();
+                }
+            }
+        }
         // A field that refused its value this frame keeps the shortcut from saving or printing
         // behind the user's back; so does a save prompt opened since.
         if self.process_pending_edits() && self.close_request.is_none() {
@@ -686,6 +701,11 @@ impl eframe::App for NanoPdfApp {
         for view in &mut self.views {
             view.begin_render_frame();
         }
+        for session in &mut self.compare_sessions {
+            if let Some(comp) = session.companion.as_mut() {
+                comp.view.begin_render_frame();
+            }
+        }
         self.sync_titles(&ctx);
         // The accessible window takes the same name, so a screen reader (AT-SPI on Linux, UIA on
         // Windows) can tell it apart (#4614). egui builds the root node afresh every pass.
@@ -695,9 +715,12 @@ impl eframe::App for NanoPdfApp {
             // or ⌘L to leave).
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
                 if let Some(i) = self.active {
-                    match compare_ui::side_by_side(self, i) {
-                        Some((old, new)) => compare_ui::compare_area(self, old, new, ui),
-                        None => canvas::document_area(self, i, ui),
+                    match compare_ui::compare_workspace(self, i) {
+                        Some(ws) => compare_ui::compare_area(self, ws, ui),
+                        None => {
+                            compare_ui::status_banner(self, i, ui);
+                            canvas::document_area(self, i, ui);
+                        }
                     }
                 }
             });
@@ -731,9 +754,12 @@ impl eframe::App for NanoPdfApp {
                 match self.active {
                     None if self.combine_showing() => combine_ui::page(self, ui),
                     None => home::show(self, ui),
-                    Some(index) => match compare_ui::side_by_side(self, index) {
-                        Some((old, new)) => compare_ui::compare_area(self, old, new, ui),
-                        None => canvas::document_area(self, index, ui),
+                    Some(index) => match compare_ui::compare_workspace(self, index) {
+                        Some(ws) => compare_ui::compare_area(self, ws, ui),
+                        None => {
+                            compare_ui::status_banner(self, index, ui);
+                            canvas::document_area(self, index, ui);
+                        }
                     },
                 }
             }

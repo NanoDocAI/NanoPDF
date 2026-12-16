@@ -1248,16 +1248,35 @@ pub fn tools() -> Vec<ToolDef> {
                 }),
                 &["paths", "folder"],
             )),
-        t("doc_compare", "Compare files", "Compare the text of two open documents: other is the older version, doc the newer. Returns counts and each change (replaced, inserted, deleted) with the old and new text, pages (1-based) and rectangles (points, origin bottom-left).")
+        t("doc_compare", "Compare files", "Compare two open documents: other is the older version, doc the newer. mode defaults to local (offline word/visual diff); mode nanodoc uses the configured NanoDoc cloud gateway (requires accept_upload: true). Returns counts and each change with old/new text, 1-based pages and rectangles (points, origin bottom-left).")
             .ro()
             .cmd("doc.compare")
-            .with(schema(json!({ "doc": doc(), "other": { "type": "integer", "description": "The older document (from doc_open)." }, "limit": { "type": "integer", "minimum": 1, "description": "List at most this many changes (default 500)." }, "visual": { "type": "boolean", "description": "Also compare how pages look (page n with page n): regions that differ visually." } }), &["doc", "other"])),
+            .with(schema(json!({
+                "doc": doc(),
+                "other": { "type": "integer", "description": "The older document (from doc_open)." },
+                "limit": { "type": "integer", "minimum": 1, "description": "List at most this many changes (default 500)." },
+                "visual": { "type": "boolean", "description": "Also compare how pages look in local mode (page n with page n): regions that differ visually." },
+                "mode": { "type": "string", "enum": ["local", "nanodoc"], "description": "Comparison engine: local (default) or nanodoc." },
+                "accept_upload": { "type": "boolean", "description": "Required true when mode is nanodoc to send both saved PDFs to NanoDoc." },
+                "force": { "type": "boolean", "description": "When mode is nanodoc, bypass cache and submit a new task." }
+            }), &["doc", "other"])),
         t("doc_compare_report", "Compare report", "Write the compare summary report (a PDF listing every change) to path.")
             .cmd("doc.compare")
-            .with(schema(json!({ "doc": doc(), "other": { "type": "integer" }, "path": { "type": "string" } }), &["doc", "other", "path"])),
-        t("doc_compare_mark", "Mark differences as comments", "Add the differences from other (older) to doc (newer) as comments in doc: highlights over replaced (blue) and inserted (green) text, notes where text was deleted (red), authored Compare. Undoable.")
+            .with(schema(json!({
+                "doc": doc(),
+                "other": { "type": "integer" },
+                "path": { "type": "string" },
+                "mode": { "type": "string", "enum": ["local", "nanodoc"] },
+                "accept_upload": { "type": "boolean" }
+            }), &["doc", "other", "path"])),
+        t("doc_compare_mark", "Mark differences as comments", "Add the differences from other (older) to doc (newer) as comments in doc, authored Compare. Undoable.")
             .cmd("doc.compare")
-            .with(schema(json!({ "doc": doc(), "other": { "type": "integer" } }), &["doc", "other"])),
+            .with(schema(json!({
+                "doc": doc(),
+                "other": { "type": "integer" },
+                "mode": { "type": "string", "enum": ["local", "nanodoc"] },
+                "accept_upload": { "type": "boolean" }
+            }), &["doc", "other"])),
         t("form_detect_fields", "Detect form fields", "Prepare a form ▸ automatic field detection: find the blanks a printed form asks to be filled (underscore runs, lines, empty boxes, rows of comb boxes, small squares for check boxes; on scanned pages read from the pixels) and name each field from its label. With add (default true) the fields are created as one undoable step; otherwise they are only proposed. Returns page (1-based), kind, name and rect (points, origin bottom-left); a row of comb boxes is one text field with comb set to its number of cells, created with the comb flag and that character limit.")
             .cmd("form.detect")
             .with(schema(json!({ "doc": doc(), "pages": pages("to look at (default: all)"), "add": { "type": "boolean" } }), &["doc"])),

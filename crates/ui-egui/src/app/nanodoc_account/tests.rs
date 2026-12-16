@@ -716,3 +716,540 @@ fn in_client_annotation_and_save_unify_content_changed_prompts() {
     h.run_steps(90);
     assert!(h.query_all_by_label("File content changed; right-click NanoDoc to reparse").count() >= 2);
 }
+
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn signing_out_in_compare_returns_both_sides_to_native_and_runs_local_compare() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use nanopdf_engine::compare::CompareOutcome;
+    use nanopdf_engine::nanodoc::{CachedDiff, DiffProgress, NanoDocDiffData};
+
+    let dir = TempDir::new("nanopdf-compare-logout");
+
+    let s = nanopdf_engine::Session::new();
+    let old_bytes = s.create_from_text("t", "Original clause alpha").unwrap().to_vec();
+    let new_bytes = s.create_from_text("t", "Revised clause beta").unwrap().to_vec();
+    let old_path = dir.0.join("scan_A_original.pdf");
+    std::fs::write(&old_path, &old_bytes).unwrap();
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    app.open_bytes("scan_B_revised.pdf", None, new_bytes).unwrap();
+    let new_id = app.views[0].id;
+    app.compare_draft.old = Some(crate::compare_ui::CompareSource::Path(old_path));
+    app.compare_draft.new = Some(crate::compare_ui::CompareSource::Tab(new_id));
+    app.compare_draft.nanodoc_enabled = true;
+    app.run_compare();
+    // Replace the real network worker with a deterministic synthetic NanoDoc result that rotates both sides.
+    let pending = app.active_compare_session_mut().unwrap().pending.take().expect("NanoDoc compare job started");
+    pending.cancel.store(true, Ordering::Relaxed);
+    let old_id = pending.old_id;
+    let (tx, rx) = mpsc::channel();
+    app.set_pending_compare(crate::compare_ui::PendingCompare {
+        old_id,
+        new_id,
+        old_bytes: pending.old_bytes,
+        new_bytes: pending.new_bytes,
+        receiver: rx,
+        progress: DiffProgress::default(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        force: false,
+    });
+    let payload: NanoDocDiffData = serde_json::from_value(serde_json::json!({
+        "diffs": [{
+            "id": 0,
+            "main_type": "chars_replace",
+            "left": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "Original clause alpha"}],
+            "right": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "Revised clause beta"}]
+        }]
+    }))
+    .unwrap();
+    tx.send(Ok(CachedDiff {
+        data: Arc::new(payload),
+        left_rotations: [(0, 270.0)].into(),
+        right_rotations: [(0, 90.0)].into(),
+        source: "cache",
+        warning: None,
+    }))
+    .unwrap();
+
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_| app);
+    h.run_steps(4);
+
+    assert!(matches!(h.state().active_compare().map(|c| &c.outcome), Some(CompareOutcome::NanoDoc(_))));
+    assert_eq!(h.state().active_compare_session().unwrap().companion.as_ref().unwrap().view.page_xform(0).unwrap().rot, 90.0);
+    assert_eq!(h.state().views[0].page_xform(0).unwrap().rot, 270.0);
+    h.get_by_label("Next difference");
+
+    // Disabling page enhancement alone (while still signed in) keeps the active NanoDoc comparison intact.
+    h.state_mut().set_option("nanodoc", "off").unwrap();
+    h.run_steps(3);
+    assert!(matches!(h.state().active_compare().map(|c| &c.outcome), Some(CompareOutcome::NanoDoc(_))));
+    assert_eq!(h.state().active_compare_session().unwrap().companion.as_ref().unwrap().view.page_xform(0).unwrap().rot, 90.0);
+    assert_eq!(h.state().views[0].page_xform(0).unwrap().rot, 270.0);
+
+    // Signing out of NanoDoc (even after enhancement was already toggled off) must return BOTH
+    // companion left and tab right views to native orientation and switch to local fast comparison.
+    h.state_mut().set_option("nanodoc", "logout").unwrap();
+    h.run_steps(4);
+
+    assert!(!h.state().nanodoc_account_ui.signed_in());
+    assert!(!h.state().nanodoc_signed_in_for_compare());
+    assert!(!h.state().compare_draft.nanodoc_enabled);
+    assert!(h.state().active_compare_session().unwrap().pending.is_none());
+    assert!(h.state().active_compare_session().unwrap().error.is_none());
+    assert_eq!(h.state().active_compare_session().unwrap().companion.as_ref().unwrap().view.page_xform(0).unwrap().rot, 0.0);
+    assert_eq!(h.state().views[0].page_xform(0).unwrap().rot, 0.0);
+    assert!(matches!(h.state().active_compare().map(|c| &c.outcome), Some(CompareOutcome::Local { .. })));
+    assert!(h.query_by_label("Next difference").is_none());
+    assert!(h.query_by_label("Cached").is_none());
+    h.get_by_label("2 Replaced");
+    assert!(h.state().active_compare_session().unwrap().companion.as_ref().unwrap().view.compare_blocks.is_empty());
+    assert!(h.state().views[0].compare_blocks.is_empty());
+    assert!(!h.state().active_compare_session().unwrap().companion.as_ref().unwrap().view.compare_marks.is_empty());
+    assert!(!h.state().views[0].compare_marks.is_empty());
+}
+
+#[test]
+fn signing_out_while_cloud_compare_is_pending_cancels_and_falls_back_to_local() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use nanopdf_engine::compare::CompareOutcome;
+    use nanopdf_engine::nanodoc::DiffProgress;
+
+    let s = nanopdf_engine::Session::new();
+    let v1 = s.create_from_text("t", "Baseline version text").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "Updated version text").unwrap().to_vec();
+
+    let mut app = test_app();
+    app.set_option("language", "en").unwrap();
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    app.open_bytes("v1.pdf", None, v1).unwrap();
+    app.open_bytes("v2.pdf", None, v2).unwrap();
+    let old_id = app.views[0].id;
+    let new_id = app.views[1].id;
+    let (_tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.compare_draft.nanodoc_enabled = true;
+    app.set_pending_compare(crate::compare_ui::PendingCompare {
+        old_id,
+        new_id,
+        old_bytes: app.session.get(old_id).unwrap().bytes.clone(),
+        new_bytes: app.session.get(new_id).unwrap().bytes.clone(),
+        receiver: rx,
+        progress: DiffProgress::default(),
+        cancel: cancel.clone(),
+        force: false,
+    });
+    app.right = Some(crate::RightPanel::Compare);
+
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_| app);
+    h.run_steps(2);
+    h.get_by_label("Uploading files…");
+
+    h.state_mut().sign_out_nanodoc();
+    h.run_steps(4);
+
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(h.state().active_compare_session().unwrap().pending.is_none());
+    assert!(!h.state().compare_draft.nanodoc_enabled);
+    assert!(matches!(h.state().active_compare().map(|c| &c.outcome), Some(CompareOutcome::Local { .. })));
+    h.get_by_label("1 Replaced");
+}
+
+#[test]
+fn compare_page_nanodoc_switch_exposes_context_menu_for_account_and_cache_actions() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use nanopdf_engine::compare::CompareOutcome;
+    use nanopdf_engine::nanodoc::{CachedDiff, DiffProgress, NanoDocDiffData};
+
+    let s = nanopdf_engine::Session::new();
+    let v1 = s.create_from_text("t", "Clause one unchanged").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "Clause two unchanged").unwrap().to_vec();
+
+    let mut app = test_app();
+    app.set_option("language", "en").unwrap();
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    app.open_bytes("v1.pdf", None, v1).unwrap();
+    app.open_bytes("v2.pdf", None, v2).unwrap();
+    let old_id = app.views[0].id;
+    let new_id = app.views[1].id;
+    let (tx, rx) = mpsc::channel();
+    app.compare_draft.nanodoc_enabled = true;
+    app.set_pending_compare(crate::compare_ui::PendingCompare {
+        old_id,
+        new_id,
+        old_bytes: app.session.get(old_id).unwrap().bytes.clone(),
+        new_bytes: app.session.get(new_id).unwrap().bytes.clone(),
+        receiver: rx,
+        progress: DiffProgress::default(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        force: false,
+    });
+    let payload: NanoDocDiffData = serde_json::from_value(serde_json::json!({
+        "diffs": [{
+            "id": 0,
+            "main_type": "chars_replace",
+            "left": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "Clause one unchanged"}],
+            "right": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "Clause two unchanged"}]
+        }]
+    }))
+    .unwrap();
+    tx.send(Ok(CachedDiff {
+        data: Arc::new(payload),
+        left_rotations: [(0, 90.0)].into(),
+        right_rotations: [(0, 270.0)].into(),
+        source: "cache",
+        warning: None,
+    }))
+    .unwrap();
+
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_| app);
+    h.run_steps(4);
+
+    assert_eq!(h.state().views[0].page_xform(0).unwrap().rot, 270.0);
+    assert_eq!(h.state().views[1].page_xform(0).unwrap().rot, 90.0);
+
+    // Right-clicking the NanoDoc switch in the Compare topbar opens the NanoDoc context menu.
+    h.get_by_label("NanoDoc cloud comparison").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Synthetic account");
+    assert_eq!(h.query_all_by_label("Recompare").count(), 2);
+    h.get_by_label("Clear NanoDoc cached results");
+    h.get_by_label("Sign out of NanoDoc").click();
+    h.run_steps(4);
+
+    assert!(!h.state().nanodoc_account_ui.signed_in());
+    assert_eq!(h.state().views[0].page_xform(0).unwrap().rot, 0.0);
+    assert_eq!(h.state().views[1].page_xform(0).unwrap().rot, 0.0);
+    assert!(matches!(h.state().active_compare().map(|c| &c.outcome), Some(CompareOutcome::Local { .. })));
+
+    // While signed out, right-clicking offers Sign in to NanoDoc and Clear NanoDoc cached results.
+    h.get_by_label("NanoDoc cloud comparison").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Clear NanoDoc cached results");
+    h.get_by_label("Sign in to NanoDoc").click();
+    h.run_steps(2);
+    assert!(h.state().compare_draft.pending_login_enable);
+    assert!(h.state().nanodoc_login_open());
+}
+
+#[test]
+fn single_document_nanodoc_enhancement_and_overlay_toggle_only_affect_active_tab() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+
+    let b1 = app.session.create_blank(300.0, 400.0, 1).unwrap().as_ref().clone();
+    let b2 = app.session.create_blank(300.0, 400.0, 1).unwrap().as_ref().clone();
+    let b3 = app.session.create_blank(300.0, 400.0, 1).unwrap().as_ref().clone();
+    app.open_bytes("doc1.pdf", None, b1).unwrap();
+    app.open_bytes("doc2.pdf", None, b2).unwrap();
+    let id1 = app.views[0].id;
+    let id2 = app.views[1].id;
+
+    let parsed = nanodoc_client::ParseResult {
+        markdown: String::new(),
+        result_json: Some(serde_json::json!({"items":[{
+            "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}],
+            "lines":[{"text":"OCR", "chars":[
+                {"text":"O","box":[10,10,20,20]},
+                {"text":"C","box":[20,10,30,20]},
+                {"text":"R","box":[30,10,40,20]}
+            ]}]
+        }]})),
+    };
+    assert!(app.apply_nanodoc_result(id1, &parsed));
+    assert!(app.apply_nanodoc_result(id2, &parsed));
+
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_| app);
+    h.run_steps(3);
+
+    // Active tab is doc2 (index 1). Toggle its layout blocks overlay on without affecting doc1.
+    assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    h.get_by_label("Show NanoDoc layout blocks").click();
+    h.run_steps(2);
+    assert!(h.state().views[1].nanodoc_overlay);
+    assert!(!h.state().views[0].nanodoc_overlay);
+
+    // Turn off NanoDoc enhancement on doc2; doc1 stays enhanced and toggled on.
+    h.get_by_label("NanoDoc page enhancement").click();
+    h.run_steps(3);
+    assert!(!h.state().nanodoc_enabled_for(id2));
+    assert!(h.state().nanodoc_document(id2).is_none());
+    assert!(!h.state().views[1].nanodoc_overlay);
+    assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+    h.get_by_label("NanoDoc: native text selection");
+    assert!(h.query_by_label("Show NanoDoc layout blocks").is_none());
+
+    assert!(h.state().nanodoc_enabled_for(id1));
+    assert!(h.state().nanodoc_document(id1).is_some());
+
+    // Switch back to doc1: toolbar toggle, block copying, and layout checkbox remain independent.
+    h.state_mut().active = Some(0);
+    h.run_steps(3);
+    assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    h.get_by_label("NanoDoc: block copying available");
+    assert_eq!(h.get_by_label("Show NanoDoc layout blocks").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+
+    // Opening a new doc3 starts with enhancement enabled while doc2 remains off.
+    h.state_mut().open_bytes("doc3.pdf", None, b3).unwrap();
+    h.run_steps(2);
+    let id3 = h.state().views[2].id;
+    assert!(h.state().nanodoc_enabled_for(id3));
+    assert!(!h.state().nanodoc_enabled_for(id2));
+    assert!(h.state().nanodoc_enabled_for(id1));
+
+    // Re-enabling doc2 only turns doc2 back on.
+    h.state_mut().active = Some(1);
+    h.run_steps(2);
+    h.get_by_label("NanoDoc page enhancement").click();
+    h.run_steps(2);
+    assert!(h.state().nanodoc_enabled_for(id2));
+    assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    assert!(h.state().nanodoc_enabled_for(id1));
+    assert!(h.state().nanodoc_enabled_for(id3));
+}
+
+#[test]
+fn clearing_cache_in_single_doc_or_compare_removes_only_current_entry_and_keeps_active_state() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use nanopdf_engine::compare::CompareOutcome;
+    use nanopdf_engine::nanodoc::NanoDocDiffData;
+    use std::time::{Duration, Instant};
+
+    let _guard = TempDir::new("nanopdf-clear-scoped");
+    let dir = &_guard.0;
+    std::fs::create_dir_all(dir.join("diff")).unwrap();
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.set_nanodoc_cache_directory(dir.clone());
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    let account = app.nanodoc_account_ui.account.as_ref().unwrap();
+    let scope = account.cache_scope().to_owned();
+    let base_url = account.settings().base_url;
+
+    // Two single-doc tabs, each with a disk cache entry and active in-memory enhancement.
+    let d1_bytes = app.session.create_from_text("t", "Document one").unwrap().to_vec();
+    let d2_bytes = app.session.create_from_text("t", "Document two").unwrap().to_vec();
+    app.open_bytes("doc1.pdf", None, d1_bytes.clone()).unwrap();
+    app.open_bytes("doc2.pdf", None, d2_bytes.clone()).unwrap();
+    let id1 = app.views[0].id;
+    let id2 = app.views[1].id;
+    let parsed = nanodoc_client::ParseResult {
+        markdown: String::new(),
+        result_json: Some(serde_json::json!({"items":[{
+            "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}],
+            "lines":[{"text":"OCR", "chars":[
+                {"text":"O","box":[10,10,20,20]},
+                {"text":"C","box":[20,10,30,20]},
+                {"text":"R","box":[30,10,40,20]}
+            ]}]
+        }]})),
+    };
+    assert!(app.apply_nanodoc_result(id1, &parsed));
+    assert!(app.apply_nanodoc_result(id2, &parsed));
+    app.nanodoc_cache_sources.insert(id1, "cache");
+    app.nanodoc_cache_sources.insert(id2, "cache");
+
+    let doc_key1 = nanodoc_client::NanoDocCache::cache_key_for_base(&base_url, &d1_bytes, &scope).unwrap();
+    let doc_key2 = nanodoc_client::NanoDocCache::cache_key_for_base(&base_url, &d2_bytes, &scope).unwrap();
+    std::fs::write(dir.join(format!("{doc_key1}.json")), br"{}").unwrap();
+    std::fs::write(dir.join(format!("{doc_key2}.json")), br"{}").unwrap();
+
+    // Two comparisons, each with a DiffCache entry and Cached badge.
+    let a_old = app.session.create_from_text("t", "Alpha old").unwrap().to_vec();
+    let a_new = app.session.create_from_text("t", "Alpha new").unwrap().to_vec();
+    let b_old = app.session.create_from_text("t", "Beta old").unwrap().to_vec();
+    let b_new = app.session.create_from_text("t", "Beta new").unwrap().to_vec();
+    app.open_bytes("a_old.pdf", None, a_old.clone()).unwrap();
+    app.open_bytes("a_new.pdf", None, a_new.clone()).unwrap();
+    app.open_bytes("b_old.pdf", None, b_old.clone()).unwrap();
+    app.open_bytes("b_new.pdf", None, b_new.clone()).unwrap();
+    let (a_old_id, a_new_id, b_old_id, b_new_id) = (app.views[2].id, app.views[3].id, app.views[4].id, app.views[5].id);
+
+    let payload_a: NanoDocDiffData = serde_json::from_value(serde_json::json!({"diffs": []})).unwrap();
+    let payload_b: NanoDocDiffData = serde_json::from_value(serde_json::json!({"diffs": []})).unwrap();
+    let resolved_a = app.session.resolve_nanodoc_diff(a_old_id, a_new_id, Arc::new(payload_a)).unwrap();
+    let resolved_b = app.session.resolve_nanodoc_diff(b_old_id, b_new_id, Arc::new(payload_b)).unwrap();
+    app.set_compare_state(crate::compare_ui::CompareState::new(a_old_id, a_new_id, CompareOutcome::NanoDoc(resolved_a), true, true));
+    app.set_compare_state(crate::compare_ui::CompareState::new(b_old_id, b_new_id, CompareOutcome::NanoDoc(resolved_b), true, true));
+
+    let diff_key_a = nanodoc_client::DiffCache::cache_key_for_base(&base_url, &a_old, &a_new, &scope).unwrap();
+    let diff_key_b = nanodoc_client::DiffCache::cache_key_for_base(&base_url, &b_old, &b_new, &scope).unwrap();
+    std::fs::write(dir.join("diff").join(format!("{diff_key_a}.json")), br"{}").unwrap();
+    std::fs::write(dir.join("diff").join(format!("{diff_key_b}.json")), br"{}").unwrap();
+
+    // Active tab starts on doc2 (index 1).
+    app.active = Some(1);
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_| app);
+    h.run_steps(3);
+    h.get_by_label("NanoDoc: block copying available (cached)");
+
+    // Clear cache on doc2 via context menu: keeps doc2 enhanced, removes doc2 disk cache & cached label, leaves doc1 & diffs intact.
+    h.get_by_label("NanoDoc page enhancement").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Clear NanoDoc cached results").click();
+    h.run_steps(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.state().nanodoc_cache_action.is_some() && Instant::now() < deadline {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.run_steps(2);
+    assert!(h.state().nanodoc_cache_action.is_none());
+    assert_eq!(
+        h.state().toast.as_ref().map(|(m, _)| m.as_str()),
+        Some("Cleared NanoDoc cache for this document. Reopening or reparsing will upload again.")
+    );
+    assert!(!dir.join(format!("{doc_key2}.json")).exists());
+    assert!(dir.join(format!("{doc_key1}.json")).exists());
+    assert!(h.state().nanodoc_enabled_for(id2));
+    assert!(h.state().nanodoc_document(id2).is_some());
+    assert_eq!(h.state().nanodoc_cache_sources.get(&id1), Some(&"cache"));
+    assert_eq!(h.state().nanodoc_cache_sources.get(&id2), None);
+    h.get_by_label("NanoDoc: block copying available");
+
+    // Switch to comparison B (b_new_id at index 5) and clear its cache: removes only diff_key_b and B's Cached badge.
+    h.state_mut().active = Some(5);
+    h.run_steps(3);
+    h.get_by_label("Cached");
+    h.get_by_label("NanoDoc cloud comparison").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Clear NanoDoc cached results").click();
+    h.run_steps(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.state().nanodoc_cache_action.is_some() && Instant::now() < deadline {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.run_steps(2);
+    assert!(h.state().nanodoc_cache_action.is_none());
+    assert_eq!(
+        h.state().toast.as_ref().map(|(m, _)| m.as_str()),
+        Some("Cleared NanoDoc cache for this comparison. Reopening or recomparing will upload again.")
+    );
+    assert!(!dir.join("diff").join(format!("{diff_key_b}.json")).exists());
+    assert!(dir.join("diff").join(format!("{diff_key_a}.json")).exists());
+    assert!(dir.join(format!("{doc_key1}.json")).exists());
+    assert!(!h.state().compare_for(b_new_id).unwrap().is_nanodoc_cache);
+    assert!(h.state().compare_session_for_host(b_new_id).unwrap().nanodoc_enabled);
+    assert!(matches!(h.state().compare_for(b_new_id).unwrap().outcome, CompareOutcome::NanoDoc(_)));
+    assert!(h.query_by_label("Cached").is_none());
+    assert!(h.state().compare_for(a_new_id).unwrap().is_nanodoc_cache);
+}
+
+#[test]
+fn preferences_nanodoc_auto_enable_and_clear_all_cache_work_end_to_end() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use std::time::{Duration, Instant};
+
+    let _guard = TempDir::new("nanopdf-prefs-nanodoc");
+    let dir = &_guard.0;
+    let cache_dir = dir.join("cache");
+    std::fs::create_dir_all(cache_dir.join("diff")).unwrap();
+
+    let mut app = test_app();
+    app.system_clipboard = false;
+    app.set_option("language", "en").unwrap();
+    app.set_nanodoc_cache_directory(cache_dir.clone());
+    app.restore_nanodoc_account(Arc::new(MemoryCredentialStore::with_account(saved_account(true)))).unwrap();
+    assert!(app.nanodoc_auto_enable);
+
+    // Open an existing doc while auto-enable is true (default).
+    let d1_bytes = app.session.create_from_text("t", "Existing doc").unwrap().to_vec();
+    app.open_bytes("existing.pdf", None, d1_bytes.clone()).unwrap();
+    let id1 = app.views[0].id;
+    assert!(app.nanodoc_enabled_for(id1));
+    app.nanodoc_cache_sources.insert(id1, "cache");
+
+    // Seed both a single-doc cache file and a diff cache file on disk.
+    let doc_key = nanodoc_client::NanoDocCache::cache_key_for_base(&app.nanodoc_settings.base_url, &d1_bytes, "scope-a").unwrap();
+    let diff_key = nanodoc_client::DiffCache::cache_key_for_base(&app.nanodoc_settings.base_url, &d1_bytes, b"other", "scope-a").unwrap();
+    std::fs::write(cache_dir.join(format!("{doc_key}.json")), br"{}").unwrap();
+    std::fs::write(cache_dir.join("diff").join(format!("{diff_key}.json")), br"{}").unwrap();
+
+    // Write a second PDF on disk to test opening a file after disabling auto-enable.
+    let d2_bytes = app.session.create_from_text("t", "Opened later").unwrap().to_vec();
+    let d2_path = dir.join("opened_later.pdf");
+    std::fs::write(&d2_path, &d2_bytes).unwrap();
+
+    app.set_option("dialog", "preferences").unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1000.0, 900.0)).build_eframe(move |_| app);
+    h.run_steps(4);
+
+    // Scroll to the NanoDoc controls in General & Interface and verify default is Yes.
+    h.get_by_label("Auto-enable NanoDoc enhancement: Yes").scroll_to_me();
+    h.run_steps(5);
+    assert_eq!(h.get_by_label("Auto-enable NanoDoc enhancement: Yes").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    assert_eq!(h.get_by_label("Auto-enable NanoDoc enhancement: No").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+
+    // Switch auto-enable to No and verify persistence roundtrip.
+    h.get_by_label("Auto-enable NanoDoc enhancement: No").click();
+    h.run_steps(2);
+    assert!(!h.state().nanodoc_auto_enable);
+    let saved = h.state().persist();
+    let mut restarted = test_app();
+    restarted.restore(&saved);
+    assert!(!restarted.nanodoc_auto_enable);
+
+    // Clear all caches from Preferences and verify toast + disk cleanup.
+    h.get_by_label("Clear all NanoDoc cached results").scroll_to_me();
+    h.run_steps(5);
+    h.get_by_label("Clear all NanoDoc cached results").click();
+    h.run_steps(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.state().nanodoc_cache_action.is_some() && Instant::now() < deadline {
+        h.run_steps(2);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.run_steps(2);
+    assert!(h.state().nanodoc_cache_action.is_none());
+    assert!(!cache_dir.join(format!("{doc_key}.json")).exists());
+    assert!(!cache_dir.join("diff").join(format!("{diff_key}.json")).exists());
+    assert!(h.state().nanodoc_cache_sources.is_empty());
+    assert_eq!(h.state().toast.as_ref().map(|(m, _)| m.as_str()), Some("NanoDoc cached results and task receipts cleared"));
+
+    // Close Preferences and open a new document from disk: it must NOT auto-enable or auto-parse.
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    h.state_mut().open_bytes("opened_later.pdf", Some(d2_path.to_string_lossy().into_owned()), d2_bytes).unwrap();
+    h.run_steps(3);
+    let id2 = h.state().views[1].id;
+    assert!(!h.state().nanodoc_enabled_for(id2));
+    assert!(h.state().pending_nanodoc.is_empty(), "auto-enable off must not start upload on open");
+    assert!(h.state().nanodoc_enabled_for(id1), "already-open doc remains enabled");
+    assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+
+    // User can still manually enable enhancement on the newly opened tab.
+    h.get_by_label("NanoDoc page enhancement").click();
+    h.run_steps(2);
+    assert!(h.state().nanodoc_enabled_for(id2));
+    assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    h.state_mut().pending_nanodoc.clear();
+}

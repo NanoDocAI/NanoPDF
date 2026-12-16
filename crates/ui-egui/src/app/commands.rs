@@ -186,6 +186,9 @@ impl NanoPdfApp {
         if let Some(panel) = panel {
             self.last_right = panel;
         }
+        if let Some(session) = self.active_compare_session_mut() {
+            session.drawer_open = panel == Some(RightPanel::Compare);
+        }
     }
 
     /// F4: closes the side panel, or reopens the one open last.

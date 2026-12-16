@@ -5724,6 +5724,29 @@ fn comparing_two_versions_of_a_document() {
 }
 
 #[test]
+fn mark_differences_marks_every_page_on_contiguous_cross_page_replacement() {
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let make = |p1: &str, p2: &str| {
+        let mut tmp = Session::new();
+        let blank = tmp.create_blank(400.0, 300.0, 2).unwrap();
+        let id = tmp.open("doc.pdf", None, blank, None).unwrap();
+        for (page, text) in [(0, p1), (1, p2)] {
+            tmp.apply(
+                id,
+                Edit::AddText { page, text: AddedText { text: text.into(), rect: [20.0, 200.0, 240.0, 230.0], size: 16.0, ..Default::default() } },
+            )
+            .unwrap();
+        }
+        tmp.save_bytes(id).unwrap()
+    };
+    let old = s.open("old.pdf", None, make("Alpha beta", "Gamma delta"), None).unwrap();
+    let new = s.open("new.pdf", None, make("One two", "Three four"), None).unwrap();
+    assert_eq!(s.mark_differences(old, new).unwrap(), 2);
+    let pages: Vec<usize> = s.get(new).unwrap().info.annotations.iter().filter(|a| a.author.as_deref() == Some("Compare")).map(|a| a.page).collect();
+    assert_eq!(pages, [0, 1]);
+}
+
+#[test]
 fn actions_run_their_steps_on_files() {
     let s = Session::new();
     let src = s.create_from_text("t", "Quarterly numbers").unwrap();

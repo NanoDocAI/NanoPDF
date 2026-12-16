@@ -11,6 +11,15 @@ pub use nanopdf_compare::{Change, Comparison, Kind, Side};
 // that draw more.
 pub use nanopdf_edit::{MAX_FORM_DEPTH, MAX_FORM_VISITS};
 
+#[path = "compare_nanodoc.rs"]
+mod nanodoc;
+#[path = "compare_report.rs"]
+mod report;
+pub use nanodoc::{
+    CompareOutcome, HighlightDiagnostic, NanoDocComparison, PageBox, ResolvedNanoDocDiffItem, ResolvedSide, nanodoc_colour, resolve_nanodoc_diff,
+    resolve_nanodoc_diff_with_rotations,
+};
+
 use crate::{DocId, Edit, EditError, Markup, NewAnnotation, NoteIcon, Session, Shape};
 
 /// Most bytes of encoded pictures one Office export prepares, counting each image object once
@@ -97,7 +106,8 @@ impl Session {
     pub fn compare_report(&self, old: DocId, new: DocId) -> Result<Arc<Vec<u8>>, EditError> {
         let c = self.compare(old, new)?;
         let name = |id| self.get(id).map(|d| d.name.clone()).unwrap_or_default();
-        self.create_report("Compare Report", &nanopdf_compare::report(&c, &name(old), &name(new)))
+        let doc = report::build_local_compare_report(&c, &name(old), &name(new))?;
+        self.write_new(&doc)
     }
 
     /// Mark the differences in `new` as comments: highlights over replaced and inserted text

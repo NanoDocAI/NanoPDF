@@ -73,6 +73,14 @@ pub(crate) use paths::{read_input, read_input_bytes};
 #[cfg(test)]
 use paths::{write_atomic_synced, write_atomic_with};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+struct CachedNanoDocComparison {
+    comparison: nanopdf_engine::compare::NanoDocComparison,
+    old_generation: u64,
+    new_generation: u64,
+}
+
 /// A headless NanoPDF session driven by tool calls.
 pub struct Automation {
     session: Session,
@@ -90,7 +98,11 @@ pub struct Automation {
     nanodoc_account: Option<nanopdf_engine::nanodoc::NanoDocAccountSession>,
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_cache: nanopdf_engine::nanodoc::NanoDocCache,
+    #[cfg(not(target_arch = "wasm32"))]
+    nanodoc_diff_cache: nanopdf_engine::nanodoc::DiffCache,
     nanodoc_layers: HashMap<DocId, nanopdf_engine::nanodoc::NanoDocSelection>,
+    #[cfg(not(target_arch = "wasm32"))]
+    nanodoc_comparisons: HashMap<(DocId, DocId), CachedNanoDocComparison>,
     /// The paragraphs of the last `text_paragraphs` listing of each page, so a paragraph number
     /// keeps naming that paragraph after edits regroup the page (#2516).
     listed: HashMap<(DocId, usize), Vec<BlockKey>>,
@@ -120,7 +132,11 @@ impl Automation {
             nanodoc_account: None,
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            nanodoc_diff_cache: Default::default(),
             nanodoc_layers: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            nanodoc_comparisons: HashMap::new(),
             listed: HashMap::new(),
             evicted: HashSet::new(),
         }
@@ -135,6 +151,7 @@ impl Automation {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.nanodoc_cache = nanopdf_engine::nanodoc::NanoDocCache::persistent(root.join(".nanodoc-cache"));
+            self.nanodoc_diff_cache = nanopdf_engine::nanodoc::DiffCache::persistent(root.join(".nanodoc-cache").join("diff"));
         }
         self.root = Some(root);
         Ok(self)

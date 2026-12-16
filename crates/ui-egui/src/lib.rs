@@ -181,7 +181,7 @@ use workflows::a11y_ui;
 use workflows::actions_ui;
 use workflows::combine_grid;
 use workflows::combine_ui;
-use workflows::compare_ui;
+pub use workflows::compare_ui;
 use workflows::create_ui;
 use workflows::export_ui;
 use workflows::files;
@@ -287,11 +287,11 @@ pub struct NanoPdfApp {
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_cache: nanodoc_client::NanoDocCache,
     #[cfg(not(target_arch = "wasm32"))]
+    nanodoc_diff_cache: nanopdf_engine::nanodoc::DiffCache,
+    #[cfg(not(target_arch = "wasm32"))]
     nanodoc_cache_sources: std::collections::HashMap<DocId, &'static str>,
     #[cfg(not(target_arch = "wasm32"))]
-    nanodoc_cache_action: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
-    /// Session-only visual inspection; never becomes a PDF annotation or enables uploads.
-    nanodoc_overlay: bool,
+    nanodoc_cache_action: Option<app::nanodoc::PendingNanoDocCacheClear>,
     pub views: Vec<DocView>,
     pub(crate) closed_tabs: Vec<String>,
     /// `None` shows the Home tab.
@@ -412,6 +412,8 @@ pub struct NanoPdfApp {
     /// Preferences: tell the user, above the pages, that a document is secured (its security
     /// settings restrict changes). Off only hides that notice (#4035); kept in the settings.
     pub show_secured_notice: bool,
+    /// Preferences: whether opening a document enables NanoDoc page enhancement by default.
+    pub nanodoc_auto_enable: bool,
     /// Preferences: open every document at Default zoom and Default page display, whatever
     /// layout or zoom it asks for (#1618).
     pub always_default_view: bool,
@@ -546,9 +548,11 @@ pub struct NanoPdfApp {
     pub action_files_override: Option<Vec<String>>,
     /// Standards ▸ PDF/A: level and last result.
     pub pdfa: standards_ui::PdfaState,
-    /// Compare files: the chosen older document and the last result.
+    /// Compare files: the chosen older document, dialog draft, and active comparison sessions.
     pub compare_old: Option<DocId>,
-    pub compare: Option<compare_ui::CompareState>,
+    pub compare_draft: compare_ui::CompareDialogDraft,
+    pub compare_sessions: Vec<compare_ui::CompareSession>,
+    pub(crate) compare_panel_tab: Option<DocId>,
     /// The JavaScript console and the Document JavaScripts draft.
     pub js_console: js_ui::JsConsole,
     pub doc_js: js_ui::DocJsDraft,

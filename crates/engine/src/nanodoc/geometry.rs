@@ -3,7 +3,7 @@ use nanopdf_render::PageInfo;
 
 /// NanoDoc deskews the crop to an upright page. Undo that correction around its centre.
 #[derive(Clone, Copy)]
-pub(super) struct PageTransform {
+pub(crate) struct PageTransform {
     source: [f32; 2],
     target: [f32; 2],
     scale: f32,
@@ -12,7 +12,7 @@ pub(super) struct PageTransform {
 }
 
 impl PageTransform {
-    pub(super) fn new(info: &PageInfo, correction: f32) -> Result<Self, SelectionFailure> {
+    pub(crate) fn new(info: &PageInfo, correction: f32) -> Result<Self, SelectionFailure> {
         if !correction.is_finite() {
             return Err(SelectionFailure::Data("invalid page rotation"));
         }
@@ -39,12 +39,12 @@ impl PageTransform {
         Ok(Self { source, target, scale, sin, cos })
     }
 
-    pub(super) fn point(self, [x, y]: [f32; 2]) -> [f32; 2] {
+    pub(crate) fn point(self, [x, y]: [f32; 2]) -> [f32; 2] {
         let [x, y] = [x - self.source[0] / 2.0, y - self.source[1] / 2.0];
         [(self.cos * x - self.sin * y) * self.scale + self.target[0] / 2.0, (self.sin * x + self.cos * y) * self.scale + self.target[1] / 2.0]
     }
 
-    pub(super) fn glyph(self, [x0, y0, x1, y1]: [f32; 4]) -> Option<([f32; 4], [[f32; 2]; 4])> {
+    pub(crate) fn glyph(self, [x0, y0, x1, y1]: [f32; 4]) -> Option<([f32; 4], [[f32; 2]; 4])> {
         if ![x0, y0, x1, y1].iter().all(|v| v.is_finite() && v.abs() <= 1_000_000.0) || x1 <= x0 || y1 <= y0 {
             return None;
         }

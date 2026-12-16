@@ -604,6 +604,7 @@ impl NanoPdfApp {
                 self.session.set_reading_colors(new, self.reading_colors);
                 let Some(doc) = self.session.get(new) else { return };
                 let mut view = DocView::new(new, &doc.info, self.view_defaults);
+                view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
                 if self.full_screen {
                     view.enter_presentation();
                 }
@@ -656,6 +657,7 @@ impl NanoPdfApp {
                 self.session.set_reading_colors(new, self.reading_colors);
                 let Some(doc) = self.session.get(new) else { return };
                 let mut view = DocView::new(new, &doc.info, self.view_defaults);
+                view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
                 if self.full_screen {
                     view.enter_presentation();
                 }

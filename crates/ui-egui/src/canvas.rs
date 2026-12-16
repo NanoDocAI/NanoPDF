@@ -443,6 +443,39 @@ pub(crate) fn snapshot_tab_name(title: &str, file_name: &str, snapshot: &Snapsho
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ViewSlot {
+    Tab(usize),
+    CompareCompanion(DocId),
+}
+
+impl NanoPdfApp {
+    pub(crate) fn view(&self, slot: ViewSlot) -> Option<&DocView> {
+        match slot {
+            ViewSlot::Tab(i) => self.views.get(i),
+            ViewSlot::CompareCompanion(id) => {
+                self.compare_sessions.iter().filter_map(|s| s.companion.as_ref()).find(|c| c.doc_id == id).map(|c| &c.view)
+            }
+        }
+    }
+
+    pub(crate) fn view_mut(&mut self, slot: ViewSlot) -> Option<&mut DocView> {
+        match slot {
+            ViewSlot::Tab(i) => self.views.get_mut(i),
+            ViewSlot::CompareCompanion(id) => {
+                self.compare_sessions.iter_mut().filter_map(|s| s.companion.as_mut()).find(|c| c.doc_id == id).map(|c| &mut c.view)
+            }
+        }
+    }
+
+    pub(crate) fn view_slot_for(&self, id: DocId) -> Option<ViewSlot> {
+        if let Some(i) = self.views.iter().position(|v| v.id == id) {
+            return Some(ViewSlot::Tab(i));
+        }
+        self.compare_sessions.iter().filter_map(|s| s.companion.as_ref()).find(|c| c.doc_id == id).map(|_| ViewSlot::CompareCompanion(id))
+    }
+}
+
 pub struct DocView {
     pub id: DocId,
     pub zoom: f32,
@@ -453,6 +486,12 @@ pub struct DocView {
     pub show_page_gaps: bool,
     /// View rotation in degrees clockwise (0, 90, 180, 270); display only, never saved.
     pub rotation: u16,
+    /// Whether NanoDoc page enhancement is enabled for this tab.
+    pub(crate) nanodoc_enabled: bool,
+    /// Session-only visual inspection; never becomes a PDF annotation or enables uploads.
+    pub(crate) nanodoc_overlay: bool,
+    /// Whether this tab triggered NanoDoc login and should enable on completion.
+    pub(crate) pending_nanodoc_login_enable: bool,
     /// Snapshot-bound NanoDoc orientation, composed with the reader's view rotation.
     nanodoc_rotations: std::collections::BTreeMap<usize, f32>,
     /// Page and page-local layout index of the hovered copy-button anchor.
@@ -494,8 +533,12 @@ pub struct DocView {
     single_edges: Option<(usize, bool, bool)>,
     /// Briefly outline an annotation after navigating to it from a panel.
     pub flash: Option<(usize, [f32; 4], f64)>,
+    /// Compare files: subtle block-level background shading on this document's pages.
+    pub compare_blocks: Vec<(usize, [f32; 4], Color32)>,
     /// Compare files: differences shaded on this document's pages (page, user-space box, colour).
     pub compare_marks: Vec<(usize, [f32; 4], Color32)>,
+    /// Compare files: missing-side horizontal boundary anchor lines (page, user-space box, colour).
+    pub compare_anchor_lines: Vec<(usize, [f32; 4], Color32)>,
     /// Full screen (Acrobat's Full Screen Mode): the display saved on entering it, while the view
     /// shows one page or spread at a time, fitted to the screen. `None` outside full screen.
     presentation: Option<SavedDisplay>,
@@ -904,6 +947,9 @@ impl DocView {
             continuous: defaults.continuous,
             show_page_gaps: defaults.show_page_gaps,
             rotation: 0,
+            nanodoc_enabled: false,
+            nanodoc_overlay: false,
+            pending_nanodoc_login_enable: false,
             nanodoc_rotations: Default::default(),
             nanodoc_hover: None,
             pending_nanodoc_copy: None,
@@ -925,7 +971,9 @@ impl DocView {
             key_scroll: 0.0,
             single_edges: None,
             flash: None,
+            compare_blocks: Vec::new(),
             compare_marks: Vec::new(),
+            compare_anchor_lines: Vec::new(),
             presentation: None,
             pages: HashMap::new(),
             errors: HashMap::new(),
@@ -1079,6 +1127,9 @@ impl DocView {
         fresh.continuous = self.continuous;
         fresh.show_page_gaps = self.show_page_gaps;
         fresh.rotation = self.rotation;
+        fresh.nanodoc_enabled = self.nanodoc_enabled;
+        fresh.nanodoc_overlay = self.nanodoc_overlay;
+        fresh.pending_nanodoc_login_enable = self.pending_nanodoc_login_enable;
         fresh.current = self.current;
         fresh.organize = self.organize;
         fresh.grid_zoom = self.grid_zoom;
@@ -1110,6 +1161,12 @@ impl DocView {
     /// Select pages in the organize grid (tests, automation). Empty clears the selection.
     pub(crate) fn page_count(&self) -> usize {
         self.page_count
+    }
+
+    pub(crate) fn clear_compare_overlays(&mut self) {
+        self.compare_blocks.clear();
+        self.compare_marks.clear();
+        self.compare_anchor_lines.clear();
     }
 
     /// Drops wheel state after a discontinuous jump so the destination cannot
@@ -2268,10 +2325,23 @@ fn page_overlays(ui: &mut egui::Ui, view: &mut DocView, frame: &mut PageFrame<'_
     }
     // Comments say what they are with any tool, beside its cursor, as Acrobat's do.
     comments::describe(&pcx, view);
+    for (mp, mr, mc) in &view.compare_blocks {
+        if *mp == i {
+            let sr = xf.user_rect(info, i, *mr);
+            painter.rect_filled(sr, CornerRadius::ZERO, mc.gamma_multiply(0.10));
+        }
+    }
     for (mp, mr, mc) in &view.compare_marks {
         if *mp == i {
-            let sr = xf.user_rect(info, i, *mr).expand(1.5);
-            painter.rect_filled(sr, CornerRadius::same(2), mc.gamma_multiply(0.28));
+            let sr = xf.user_rect(info, i, *mr);
+            painter.rect_filled(sr, CornerRadius::ZERO, mc.gamma_multiply(0.20));
+        }
+    }
+    for (mp, mr, mc) in &view.compare_anchor_lines {
+        if *mp == i {
+            let sr = xf.user_rect(info, i, *mr);
+            let box_rect = Rect::from_center_size(sr.center(), vec2(sr.width().max(4.0), sr.height().max(4.0)));
+            painter.rect_filled(box_rect, CornerRadius::same(1), mc.gamma_multiply(0.65));
         }
     }
     if let Some((fp, fr, t0)) = view.flash
@@ -3163,23 +3233,29 @@ fn plan_renders(ui: &egui::Ui, view: &mut DocView, info: &DocInfo, renders: Page
 }
 
 /// Acts on the notice bar button that was clicked.
-fn apply_notice(app: &mut NanoPdfApp, index: usize, notice: Option<Notice>) {
+fn apply_notice(app: &mut NanoPdfApp, slot: ViewSlot, notice: Option<Notice>) {
     match notice {
         #[cfg(not(target_arch = "wasm32"))]
-        Some(Notice::Reload) => app.watch.reload_request = app.views.get(index).map(|view| view.id),
+        Some(Notice::Reload) => {
+            if matches!(slot, ViewSlot::Tab(_)) {
+                app.watch.reload_request = app.view(slot).map(|view| view.id);
+            }
+        }
         #[cfg(target_arch = "wasm32")]
         Some(Notice::Reload) => {}
         Some(Notice::Repairs) => app.dialog = Some(crate::Dialog::Properties(crate::PropsTab::Advanced)),
         Some(Notice::Security) => app.dialog = Some(crate::Dialog::Properties(crate::PropsTab::Security)),
         Some(Notice::Unlock) => {
-            if let Some(doc) = app.views.get(index).and_then(|view| app.session.get(view.id)) {
+            if let Some(doc) = app.view(slot).and_then(|view| app.session.get(view.id)) {
                 app.unlock_prompt = Some(crate::UnlockPrompt::new(doc, None));
             }
         }
         // Flags the view: the tab closes at the top of the next frame, where no document
         // borrow is held.
         Some(Notice::Close) => {
-            if let Some(view) = app.views.get_mut(index) {
+            if let ViewSlot::Tab(index) = slot
+                && let Some(view) = app.views.get_mut(index)
+            {
                 view.close_requested = true;
             }
         }
@@ -3195,7 +3271,8 @@ fn apply_notice(app: &mut NanoPdfApp, index: usize, notice: Option<Notice>) {
 /// The snapshot notice bar's Close was clicked: close here, where no document borrow is held. The
 /// tab is looked up by id: indices may have shifted since the click, and the flag rides its own
 /// view, so a stale flag can never close the wrong tab. Whether a tab was closed (or asked about).
-fn close_requested_tab(app: &mut NanoPdfApp, index: usize) -> bool {
+fn close_requested_tab(app: &mut NanoPdfApp, slot: ViewSlot) -> bool {
+    let ViewSlot::Tab(index) = slot else { return false };
     let pending = app.views.get(index).filter(|v| v.close_requested).map(|v| v.id).and_then(|id| app.views.iter().position(|v| v.id == id));
     let Some(i) = pending else { return false };
     app.views[i].close_requested = false;
@@ -3396,19 +3473,27 @@ fn schedule_presentation_turn(ui: &egui::Ui, view: &mut DocView, click: Option<b
 /// document is no longer borrowed.
 fn follow_link(
     app: &mut NanoPdfApp,
-    index: usize,
+    slot: ViewSlot,
     target: Option<LinkTarget>,
 ) -> Option<(nanopdf_engine::DocId, String, nanopdf_render::RemoteDestination)> {
-    let view_id = app.views[index].id;
+    let view_id = app.view(slot)?.id;
     match target? {
         LinkTarget::Page(p, dest) => {
-            let view = &mut app.views[index];
-            if let Some(doc) = app.session.get(view.id) {
-                view.go_to_dest(p, dest, &doc.info);
+            let doc_info = app.session.get(view_id).map(|doc| &doc.info);
+            if let (Some(info), Some(view)) = (
+                doc_info,
+                match slot {
+                    ViewSlot::Tab(i) => app.views.get_mut(i),
+                    ViewSlot::CompareCompanion(comp_id) => {
+                        app.compare_sessions.iter_mut().filter_map(|s| s.companion.as_mut()).find(|c| c.doc_id == comp_id).map(|c| &mut c.view)
+                    }
+                },
+            ) {
+                view.go_to_dest(p, dest, info);
             }
         }
         LinkTarget::Uri(u) => app.request_document_url(&u, crate::LinkOrigin::Link),
-        LinkTarget::SetLayers { changes, preserve_rb } => set_layers(app, index, &changes, preserve_rb),
+        LinkTarget::SetLayers { changes, preserve_rb } => set_layers(app, slot, &changes, preserve_rb),
         LinkTarget::RemoteGoTo { file, destination, .. } => return Some((view_id, file, destination)),
         LinkTarget::Other(s) => app.notify_fmt("This PDF uses the unsupported {s} action.", &[("s", &s)]),
     }
@@ -3417,26 +3502,29 @@ fn follow_link(
 
 /// A finished marquee zoom, a signature rectangle drawn, or an empty signature field clicked.
 /// Returns the tool to go on with.
-fn finish_sign_requests(app: &mut NanoPdfApp, index: usize, mut tool: QuickTool) -> QuickTool {
-    if let Some(done) = app.views[index].marquee_done.take() {
-        app.finish_marquee(index, done);
+fn finish_sign_requests(app: &mut NanoPdfApp, slot: ViewSlot, mut tool: QuickTool) -> QuickTool {
+    if let Some(done) = app.view_mut(slot).and_then(|v| v.marquee_done.take()) {
+        app.finish_marquee_slot(slot, done);
     }
     // A signature rectangle was drawn, or an empty signature field clicked.
-    let drawn = app.views[index].sign.drawn.take();
+    let drawn = app.view_mut(slot).and_then(|v| v.sign.drawn.take());
     if let (Some((page, rect)), QuickTool::SignArea { certify }) = (drawn, tool) {
         tool = QuickTool::Select;
         app.quick_tool = tool;
-        app.start_signing(page, Some(rect), None, certify.then_some(2));
+        if matches!(slot, ViewSlot::Tab(_)) {
+            app.start_signing(page, Some(rect), None, certify.then_some(2));
+        }
     }
-    if let Some(field) = app.views[index].sign.field.take() {
-        let signed = app.session.get(app.views[index].id).is_some_and(|d| d.signatures.iter().any(|s| s.field == field && s.signed));
+    if let Some(field) = app.view_mut(slot).and_then(|v| v.sign.field.take())
+        && matches!(slot, ViewSlot::Tab(_))
+    {
+        let signed = app.view(slot).and_then(|v| app.session.get(v.id)).is_some_and(|d| d.signatures.iter().any(|s| s.field == field && s.signed));
         if signed {
             app.right = Some(RightPanel::Signatures);
             if !app.sig_expanded.contains(&field) {
                 app.sig_expanded.push(field);
             }
-        } else {
-            let page = app.views[index].current;
+        } else if let Some(page) = app.view(slot).map(|v| v.current) {
             app.start_signing(page, None, Some(field), None);
         }
     }
@@ -3608,6 +3696,16 @@ fn refine_goto_point(mut scroll: egui::ScrollArea, view: &mut DocView, geometry:
 /// Draws the document tab at `index`: its notice bars, then its pages (or the Organize grid) in a
 /// scroll area with this frame's zoom, scrolling, tool input, overlays and render requests.
 pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
+    document_area_slot(app, ViewSlot::Tab(index), ui);
+}
+
+fn companion_nanodoc_enabled(app: &NanoPdfApp, slot: ViewSlot) -> bool {
+    let ViewSlot::CompareCompanion(comp_id) = slot else { return false };
+    app.nanodoc_signed_in_for_compare()
+        && app.compare_sessions.iter().any(|s| s.companion.as_ref().is_some_and(|c| c.doc_id == comp_id) && s.nanodoc_enabled)
+}
+
+pub(crate) fn document_area_slot(app: &mut NanoPdfApp, slot: ViewSlot, ui: &mut egui::Ui) {
     app.cancel_document_selection_for_tool();
     let t = Tokens::get(ui.ctx());
     let can_paste_key = egui::Id::unique("can-paste-image");
@@ -3619,62 +3717,99 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
         ui.data(|d| d.get_temp(can_paste_key)).unwrap_or(false)
     };
     // Keyboard scrolling applies to this frame's page view only, never later.
-    let key_scroll = std::mem::take(&mut app.views[index].key_scroll);
+    let Some(view) = app.view_mut(slot) else { return };
+    let key_scroll = std::mem::take(&mut view.key_scroll);
     if key_scroll != 0.0 {
-        app.views[index].end_find_following();
+        view.end_find_following();
     }
     // The Search panel closed: its search moves to the find bar.
     let search_open = app.right == Some(crate::RightPanel::Search);
-    if let Some(f) = app.views[index].find.as_mut()
+    if let Some(view) = app.view_mut(slot)
+        && let Some(f) = view.find.as_mut()
         && f.in_panel
         && !search_open
     {
         f.in_panel = false;
     }
-    if close_requested_tab(app, index) {
+    if close_requested_tab(app, slot) {
         return;
     }
-    let Some(doc) = app.session.get(app.views[index].id) else { return };
+    let Some(view_id) = app.view(slot).map(|v| v.id) else { return };
+    let Some(doc) = app.session.get(view_id) else { return };
     let info = &doc.info;
-    let paper = app.session.reading_colors(app.views[index].id).and_then(|c| c.params).map_or(Color32::WHITE, |p| {
-        let [r, g, b] = p.background;
-        Color32::from_rgb(r, g, b)
-    });
     if info.pages.is_empty() {
-        app.views[index].auto_scroll.cancel();
+        if let Some(view) = app.view_mut(slot) {
+            view.auto_scroll.cancel();
+        }
         ui.centered_and_justified(|ui| ui.label(tl!("This document has no pages.")));
         return;
     }
     // The print dialog queues its own rasters later in the frame. Closing it drops them.
-    if app.dialog != Some(crate::Dialog::Print) {
-        app.views[index].print_pages.clear();
+    if app.dialog != Some(crate::Dialog::Print)
+        && let Some(view) = app.view_mut(slot)
+    {
+        view.print_pages.clear();
     }
+    let is_tab = matches!(slot, ViewSlot::Tab(_));
     // The Prepare a form panel is open (or a field tool is picked): fields are edited, not filled.
-    let preparing = app.is_preparing();
+    let preparing = is_tab && app.is_preparing();
     // Prepare a form ▸ Calculation order: the order's steps and links on the page.
     let calc_order = preparing && app.left_open && app.left == crate::LeftPanel::CalculationOrder;
     // Edit a PDF: added text and images can be selected, moved and edited.
-    let editing_content =
-        (app.left_open && app.left == crate::LeftPanel::Tool("edit")) || matches!(app.quick_tool, QuickTool::AddText | QuickTool::EditText);
+    let editing_content = is_tab
+        && ((app.left_open && app.left == crate::LeftPanel::Tool("edit")) || matches!(app.quick_tool, QuickTool::AddText | QuickTool::EditText));
     let text_style = app.text_style.clone();
     let show_secured_notice = app.show_secured_notice;
-    let view = &mut app.views[index];
-    // Opened without the owner password and something is restricted. The notice says so unless
-    // the user turned it off (#4035): the restrictions themselves, and Document Properties ▸
-    // Security, stay as they are.
-    let secured = show_secured_notice && doc.security_summary().is_some_and(|s| !(s.owner || (s.permissions.modify() && s.permissions.assemble())));
-    let repaired = !doc.repair_log().is_empty();
-    let notice = notices(view, doc, secured, repaired, crate::sign_ui::banner(&doc.signatures), ui, &t);
-    apply_notice(app, index, notice);
-    app.nanodoc_selection_bar(index, ui);
-    let Some(doc) = app.session.get(app.views[index].id) else { return };
-    let info = &doc.info;
+    let notice = {
+        let (view, doc) = match slot {
+            ViewSlot::Tab(i) => {
+                let Some(v) = app.views.get_mut(i) else { return };
+                let Some(d) = app.session.get(v.id) else { return };
+                (v, d)
+            }
+            ViewSlot::CompareCompanion(comp_id) => {
+                let Some(comp) = app.compare_sessions.iter_mut().filter_map(|s| s.companion.as_mut()).find(|c| c.doc_id == comp_id) else {
+                    return;
+                };
+                let Some(d) = app.session.get(comp.doc_id) else { return };
+                (&mut comp.view, d)
+            }
+        };
+        // Opened without the owner password and something is restricted. The notice says so unless
+        // the user turned it off (#4035): the restrictions themselves, and Document Properties ▸
+        // Security, stay as they are.
+        let secured =
+            show_secured_notice && doc.security_summary().is_some_and(|s| !(s.owner || (s.permissions.modify() && s.permissions.assemble())));
+        let repaired = !doc.repair_log().is_empty();
+        notices(view, doc, secured, repaired, crate::sign_ui::banner(&doc.signatures), ui, &t)
+    };
+    apply_notice(app, slot, notice);
+    app.nanodoc_selection_bar_slot(slot, ui);
     // No dialog, close prompt or palette over the page: only then does page input count.
     let modal = app.modal_open();
     let unobstructed = !modal && !app.palette_open;
     let organize_zoom = app.organize_zoom;
     let invert_middle = app.invert_middle_drag;
-    let view = &mut app.views[index];
+    let companion_nanodoc = companion_nanodoc_enabled(app, slot);
+    let (view, doc) = match slot {
+        ViewSlot::Tab(i) => {
+            let Some(v) = app.views.get_mut(i) else { return };
+            let Some(d) = app.session.get(v.id) else { return };
+            (v, d)
+        }
+        ViewSlot::CompareCompanion(comp_id) => {
+            let Some(comp) = app.compare_sessions.iter_mut().filter_map(|s| s.companion.as_mut()).find(|c| c.doc_id == comp_id) else {
+                return;
+            };
+            let Some(d) = app.session.get(comp.doc_id) else { return };
+            (&mut comp.view, d)
+        }
+    };
+    let info = &doc.info;
+    let paper = app.session.reading_colors(view.id).and_then(|c| c.params).map_or(Color32::WHITE, |p| {
+        let [r, g, b] = p.background;
+        Color32::from_rgb(r, g, b)
+    });
     if view.organize {
         // One remembered grid size for every document, kept in the settings.
         view.set_grid_zoom(organize_zoom);
@@ -3800,7 +3935,8 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
 
     scroll = refine_goto_point(scroll, view, &ScrollGeometry { rects: &rects, y_shift, content_w, content_h, avail, middle_gesture, hand });
     let selection_wheel = view.selection_drag && navigation_enabled && unobstructed && !single_paging && ui.rect_contains_pointer(avail);
-    let nanodoc_enabled = app.nanodoc_settings.is_enabled();
+    let nanodoc_enabled = companion_nanodoc || (matches!(slot, ViewSlot::Tab(_)) && app.nanodoc_settings.is_enabled() && view.nanodoc_enabled);
+    let nanodoc_overlay = view.nanodoc_overlay;
     let env = PageEnv {
         added: &added,
         allowed,
@@ -3835,7 +3971,7 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
         navigation_enabled,
         nanodoc_enabled,
         nanodoc: app.nanodoc_layers.get(&view.id).filter(|layer| nanodoc_enabled && layer.is_current(doc)).map(std::sync::Arc::as_ref),
-        nanodoc_overlay: app.nanodoc_overlay,
+        nanodoc_overlay,
         paper,
         show_page_edge_shadows: app.show_page_edge_shadows,
         ppp,
@@ -3960,11 +4096,11 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
         None => {}
     }
     schedule_presentation_turn(ui, view, present, clicked_link.is_some());
-    let remote_open = follow_link(app, index, clicked_link);
+    let remote_open = follow_link(app, slot, clicked_link);
     if tool == QuickTool::Crop && cropped {
         tool = QuickTool::Select;
     }
-    let tool = finish_sign_requests(app, index, tool);
+    let tool = finish_sign_requests(app, slot, tool);
     app.quick_tool = tool;
     let requests = FrameRequests {
         open_props,
@@ -3984,7 +4120,7 @@ pub fn document_area(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui) {
         generation,
         avail,
     };
-    apply_frame_requests(app, index, ui, requests);
+    apply_frame_requests(app, slot, ui, requests);
 }
 
 /// What the frame's input asked the app to do, once the document is no longer borrowed.
@@ -4009,7 +4145,7 @@ struct FrameRequests {
 
 /// Opens the dialogs and runs the app commands the frame asked for.
 #[allow(clippy::cognitive_complexity)]
-fn apply_frame_requests(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui, requests: FrameRequests) {
+fn apply_frame_requests(app: &mut NanoPdfApp, slot: ViewSlot, ui: &mut egui::Ui, requests: FrameRequests) {
     let FrameRequests {
         open_props,
         field_props,
@@ -4028,114 +4164,123 @@ fn apply_frame_requests(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui, r
         generation,
         avail,
     } = requests;
-    if let Some((page, at)) = app.views[index].comments.attach_at.take() {
-        app.attach_file_comment(page, at);
-    }
-    if let Some((p, i)) = open_props {
-        app.open_comment_props(p, i);
-    }
-    if let Some((p, i)) = app.views[index].comments.default_request.take() {
-        app.make_comment_default(p, i);
-    }
-    if let Some((p, i, open)) = app.views[index].comments.attachment_request.take() {
-        let doc = app.views[index].id;
-        app.comment_attachment_action(doc, p, i, open);
-    }
-    if let Some((name, w)) = field_props {
-        app.open_field_props(&name, w);
-    }
-    if let Some(FieldMenu::Duplicate(name)) = field_menu {
-        let pages = app.session.get(app.views[index].id).map_or(1, |d| d.info.pages.len());
-        app.duplicate_draft = Some(crate::DuplicateDraft { name, all: true, from: 1, to: pages });
-        app.dialog = Some(crate::Dialog::DuplicateField);
-    }
-    if let Some((page, rect)) = app.views[index].links.open_new.take() {
-        app.open_link_props(page, Some(rect), None);
-    }
-    if let Some((page, i)) = app.views[index].links.open_existing.take() {
-        app.open_link_props(page, None, Some(i));
-    }
-    if let Some((page, quads)) = app.views[index].pending_redaction.take() {
-        let author = app.comment_prefs.author.clone();
-        app.views[index].pending_edit = Some(if app.quick_tool == QuickTool::Comment(comments::CommentTool::Highlight) {
-            // An area highlight: a highlight over the box.
-            let style = app.comment_prefs.style(comments::CommentTool::Highlight);
-            nanopdf_engine::Edit::AddAnnotation(nanopdf_engine::NewAnnotation {
-                page,
-                shape: nanopdf_engine::Shape::TextMarkup { kind: nanopdf_engine::Markup::Highlight, quads },
-                style,
-                contents: String::new(),
-                author,
-            })
-        } else {
-            app.redact_prefs.mark(page, quads, &author)
-        });
-    }
-    match image_action {
-        Some(crate::edit_text_ui::ImageAction::Replace(page, index)) => app.replace_page_image_dialog(page, index),
-        Some(crate::edit_text_ui::ImageAction::Save(page, index)) => app.save_page_image(page, index),
-        Some(crate::edit_text_ui::ImageAction::Copy(page, index)) => {
-            app.copy_page_image(page, index);
+    let Some(doc_id) = app.view(slot).map(|v| v.id) else { return };
+    if let ViewSlot::Tab(index) = slot {
+        if let Some((page, at)) = app.views[index].comments.attach_at.take() {
+            app.attach_file_comment(page, at);
         }
-        Some(crate::edit_text_ui::ImageAction::CopyFile(page, index)) => app.copy_page_image_file(page, index),
-        Some(crate::edit_text_ui::ImageAction::Cut(page, image)) => {
-            app.cut_page_image(page, image);
+        if let Some((p, i)) = open_props {
+            app.open_comment_props(p, i);
         }
-        Some(crate::edit_text_ui::ImageAction::Paste(page, at)) => {
-            if let Some(pt) = at {
-                app.paste_image_at(page, pt);
+        if let Some((p, i)) = app.views[index].comments.default_request.take() {
+            app.make_comment_default(p, i);
+        }
+        if let Some((p, i, open)) = app.views[index].comments.attachment_request.take() {
+            let doc = app.views[index].id;
+            app.comment_attachment_action(doc, p, i, open);
+        }
+        if let Some((name, w)) = field_props {
+            app.open_field_props(&name, w);
+        }
+        if let Some(FieldMenu::Duplicate(name)) = field_menu {
+            let pages = app.session.get(app.views[index].id).map_or(1, |d| d.info.pages.len());
+            app.duplicate_draft = Some(crate::DuplicateDraft { name, all: true, from: 1, to: pages });
+            app.dialog = Some(crate::Dialog::DuplicateField);
+        }
+        if let Some((page, rect)) = app.views[index].links.open_new.take() {
+            app.open_link_props(page, Some(rect), None);
+        }
+        if let Some((page, i)) = app.views[index].links.open_existing.take() {
+            app.open_link_props(page, None, Some(i));
+        }
+        if let Some((page, quads)) = app.views[index].pending_redaction.take() {
+            let author = app.comment_prefs.author.clone();
+            app.views[index].pending_edit = Some(if app.quick_tool == QuickTool::Comment(comments::CommentTool::Highlight) {
+                // An area highlight: a highlight over the box.
+                let style = app.comment_prefs.style(comments::CommentTool::Highlight);
+                nanopdf_engine::Edit::AddAnnotation(nanopdf_engine::NewAnnotation {
+                    page,
+                    shape: nanopdf_engine::Shape::TextMarkup { kind: nanopdf_engine::Markup::Highlight, quads },
+                    style,
+                    contents: String::new(),
+                    author,
+                })
             } else {
-                app.paste_image(page, None);
+                app.redact_prefs.mark(page, quads, &author)
+            });
+        }
+        match image_action {
+            Some(crate::edit_text_ui::ImageAction::Replace(page, index)) => app.replace_page_image_dialog(page, index),
+            Some(crate::edit_text_ui::ImageAction::Save(page, index)) => app.save_page_image(page, index),
+            Some(crate::edit_text_ui::ImageAction::Copy(page, index)) => {
+                app.copy_page_image_for(doc_id, page, index);
             }
-        }
-        Some(crate::edit_text_ui::ImageAction::DrawFreehand) => {
-            app.quick_tool = crate::QuickTool::Comment(crate::comments::CommentTool::Ink);
-        }
-        Some(crate::edit_text_ui::ImageAction::Redact(page, index)) => app.redact_page_image(page, index),
-        Some(crate::edit_text_ui::ImageAction::Link(page, index)) => app.link_page_image(page, index),
-        Some(crate::edit_text_ui::ImageAction::Recognize(page)) => app.recognize_text_on_page(page),
-        Some(crate::edit_text_ui::ImageAction::AddComment(page, i)) => {
-            if let Some(d) = app.session.get(app.views[index].id) {
-                let images = d.page_images(page);
-                if let Some(img) = images.get(i) {
-                    let r = img.visible_rect.unwrap_or(img.rect);
-                    let center = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
-                    app.views[index].comments.context_at = Some((page, center));
-                    app.views[index].comments.composer = Some(crate::comments::Composer {
-                        page,
-                        at: center,
-                        kind: crate::comments::ComposerKind::Note,
-                        text: String::new(),
-                        focus: true,
-                    });
+            Some(crate::edit_text_ui::ImageAction::CopyFile(page, index)) => app.copy_page_image_file(page, index),
+            Some(crate::edit_text_ui::ImageAction::Cut(page, image)) => {
+                app.cut_page_image(page, image);
+            }
+            Some(crate::edit_text_ui::ImageAction::Paste(page, at)) => {
+                if let Some(pt) = at {
+                    app.paste_image_at(page, pt);
+                } else {
+                    app.paste_image(page, None);
                 }
             }
+            Some(crate::edit_text_ui::ImageAction::DrawFreehand) => {
+                app.quick_tool = crate::QuickTool::Comment(crate::comments::CommentTool::Ink);
+            }
+            Some(crate::edit_text_ui::ImageAction::Redact(page, index)) => app.redact_page_image(page, index),
+            Some(crate::edit_text_ui::ImageAction::Link(page, index)) => app.link_page_image(page, index),
+            Some(crate::edit_text_ui::ImageAction::Recognize(page)) => app.recognize_text_on_page(page),
+            Some(crate::edit_text_ui::ImageAction::AddComment(page, i)) => {
+                if let Some(d) = app.session.get(app.views[index].id) {
+                    let images = d.page_images(page);
+                    if let Some(img) = images.get(i) {
+                        let r = img.visible_rect.unwrap_or(img.rect);
+                        let center = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+                        app.views[index].comments.context_at = Some((page, center));
+                        app.views[index].comments.composer = Some(crate::comments::Composer {
+                            page,
+                            at: center,
+                            kind: crate::comments::ComposerKind::Note,
+                            text: String::new(),
+                            focus: true,
+                        });
+                    }
+                }
+            }
+            None => {}
         }
-        None => {}
+    } else if let Some(crate::edit_text_ui::ImageAction::Copy(page, img_idx)) = image_action {
+        app.copy_page_image_for(doc_id, page, img_idx);
     }
     match page_action {
         Some(PageMenuAction::Copy) => {
-            if let Some(sel) = app.views[index].image_selection.clone() {
-                app.copy_page_image(sel.page, sel.index);
-            } else if app.views[index].has_text_selection() {
-                app.execute("edit.copy");
-            } else if let Some((page, at)) = app.views[index].comments.context_at
-                && let Some(doc) = app.session.get(app.views[index].id)
+            if let Some(sel) = app.view(slot).and_then(|v| v.image_selection.clone()) {
+                app.copy_page_image_for(doc_id, sel.page, sel.index);
+            } else if app.view(slot).is_some_and(DocView::has_text_selection) {
+                app.copy_selected_text_slot(slot, ui.ctx());
+            } else if let Some((page, at)) = app.view(slot).and_then(|v| v.comments.context_at)
+                && let Some(doc) = app.session.get(doc_id)
                 && let Some(image) = doc.page_image_at(page, at)
             {
-                app.copy_page_image(page, image);
+                app.copy_page_image_for(doc_id, page, image);
             }
         }
-        Some(PageMenuAction::Paste(page, at)) => {
+        Some(PageMenuAction::Paste(page, at)) if matches!(slot, ViewSlot::Tab(_)) => {
             app.paste_image_at(page, at);
         }
         Some(PageMenuAction::RotateCCW) => {
-            app.views[index].rotate_view(false);
+            if let Some(v) = app.view_mut(slot) {
+                v.rotate_view(false);
+            }
         }
         Some(PageMenuAction::RotateCW) => {
-            app.views[index].rotate_view(true);
+            if let Some(v) = app.view_mut(slot) {
+                v.rotate_view(true);
+            }
         }
-        Some(PageMenuAction::Print) => {
+        Some(PageMenuAction::Print) if matches!(slot, ViewSlot::Tab(_)) => {
             app.open_print();
         }
         Some(PageMenuAction::SelectTool) => {
@@ -4147,82 +4292,104 @@ fn apply_frame_requests(app: &mut NanoPdfApp, index: usize, ui: &mut egui::Ui, r
         Some(PageMenuAction::MarqueeZoom) => {
             app.quick_tool = QuickTool::MarqueeZoom;
         }
-        Some(PageMenuAction::AddComment(page, at)) => {
-            app.views[index].comments.composer =
-                Some(crate::comments::Composer { page, at, kind: crate::comments::ComposerKind::Note, text: String::new(), focus: true });
+        Some(PageMenuAction::AddComment(page, at)) if matches!(slot, ViewSlot::Tab(_)) => {
+            if let Some(v) = app.view_mut(slot) {
+                v.comments.composer =
+                    Some(crate::comments::Composer { page, at, kind: crate::comments::ComposerKind::Note, text: String::new(), focus: true });
+            }
         }
-        Some(PageMenuAction::FlattenComments) => {
-            app.views[index].comments.selected = None;
-            app.views[index].pending_edit = Some(nanopdf_engine::Edit::Flatten { comments: true, fields: false });
+        Some(PageMenuAction::FlattenComments) if matches!(slot, ViewSlot::Tab(_)) => {
+            if let Some(v) = app.view_mut(slot) {
+                v.comments.selected = None;
+                v.pending_edit = Some(nanopdf_engine::Edit::Flatten { comments: true, fields: false });
+            }
         }
-        Some(PageMenuAction::AddBookmark) => {
+        Some(PageMenuAction::AddBookmark) if matches!(slot, ViewSlot::Tab(_)) => {
             app.bookmark_action(crate::panels::BmAction::New);
         }
-        Some(PageMenuAction::TakeSnapshot) => {
+        Some(PageMenuAction::TakeSnapshot) if matches!(slot, ViewSlot::Tab(_)) => {
             app.quick_tool = QuickTool::Snapshot;
         }
-        Some(PageMenuAction::EditPdf) => {
+        Some(PageMenuAction::EditPdf) if matches!(slot, ViewSlot::Tab(_)) => {
             app.quick_tool = QuickTool::EditText;
         }
-        Some(PageMenuAction::AddText) => {
+        Some(PageMenuAction::AddText) if matches!(slot, ViewSlot::Tab(_)) => {
             app.quick_tool = QuickTool::AddText;
         }
-        Some(PageMenuAction::AddImage) => {
+        Some(PageMenuAction::AddImage) if matches!(slot, ViewSlot::Tab(_)) => {
             app.add_image_dialog();
         }
-        Some(PageMenuAction::DeletePage(page)) => {
-            app.views[index].pending_edit = Some(nanopdf_engine::Edit::DeletePages { pages: vec![page] });
+        Some(PageMenuAction::DeletePage(page)) if matches!(slot, ViewSlot::Tab(_)) => {
+            if let Some(v) = app.view_mut(slot) {
+                v.pending_edit = Some(nanopdf_engine::Edit::DeletePages { pages: vec![page] });
+            }
         }
-        Some(PageMenuAction::ExportPdf) => {
+        Some(PageMenuAction::ExportPdf) if matches!(slot, ViewSlot::Tab(_)) => {
             app.select_tool("export");
         }
         Some(PageMenuAction::Find) => {
-            app.views[index].open_find();
+            if let Some(v) = app.view_mut(slot) {
+                v.open_find();
+            }
         }
-        Some(PageMenuAction::DocProperties) => {
+        Some(PageMenuAction::DocProperties) if matches!(slot, ViewSlot::Tab(_)) => {
             app.dialog = Some(crate::Dialog::Properties(crate::PropsTab::Description));
         }
-        None => {}
+        _ => {}
     }
     if let Some(why) = refused {
         app.notify_error(why);
     }
-    if open_signature || open_initials {
-        app.signature_draft = crate::fill_sign::SigDraft::new(open_initials, &app.comment_prefs.author);
-        app.dialog = Some(crate::Dialog::Signature);
-    }
-    if open_boxes {
-        app.boxes_draft.range = crate::pageboxes::Range::Current;
-        app.boxes_draft.seeded = None;
-        app.dialog = Some(crate::Dialog::PageBoxes);
-    }
-    if let Some((page, rect)) = open_table {
-        app.field_table_draft = Some(crate::field_table_ui::FieldTableDraft::new(app.views[index].id, page, rect, &form, generation));
-        app.dialog = Some(crate::Dialog::FieldTable);
-        // The window lasts while the form is prepared. Drawn with the tool picked but its panel
-        // closed, the tool goes back to Select above, so the panel opens to keep it prepared.
-        app.left = crate::LeftPanel::Tool("form");
-        app.reveal_tools();
-    }
-    if let Some(n) = form_notice {
-        match n {
-            crate::forms_ui::FormNotice::Security => app.notify_tr("The document's security settings don't allow filling in form fields"),
-            crate::forms_ui::FormNotice::ReadOnly(name) => app.notify_fmt("{name} is read-only", &[("name", &name)]),
-            crate::forms_ui::FormNotice::NoAction(name) => app.notify_fmt("{name} has no action", &[("name", &name)]),
+    if matches!(slot, ViewSlot::Tab(_)) {
+        if open_signature || open_initials {
+            app.signature_draft = crate::fill_sign::SigDraft::new(open_initials, &app.comment_prefs.author);
+            app.dialog = Some(crate::Dialog::Signature);
+        }
+        if open_boxes {
+            app.boxes_draft.range = crate::pageboxes::Range::Current;
+            app.boxes_draft.seeded = None;
+            app.dialog = Some(crate::Dialog::PageBoxes);
+        }
+        if let Some((page, rect)) = open_table {
+            app.field_table_draft = Some(crate::field_table_ui::FieldTableDraft::new(doc_id, page, rect, &form, generation));
+            app.dialog = Some(crate::Dialog::FieldTable);
+            // The window lasts while the form is prepared. Drawn with the tool picked but its panel
+            // closed, the tool goes back to Select above, so the panel opens to keep it prepared.
+            app.left = crate::LeftPanel::Tool("form");
+            app.reveal_tools();
+        }
+        if let Some(n) = form_notice {
+            match n {
+                crate::forms_ui::FormNotice::Security => app.notify_tr("The document's security settings don't allow filling in form fields"),
+                crate::forms_ui::FormNotice::ReadOnly(name) => app.notify_fmt("{name} is read-only", &[("name", &name)]),
+                crate::forms_ui::FormNotice::NoAction(name) => app.notify_fmt("{name} has no action", &[("name", &name)]),
+            }
+        }
+        if let Some((name, action)) = app.view_mut(slot).and_then(|v| v.forms.button.take()) {
+            run_button(
+                app,
+                match slot {
+                    ViewSlot::Tab(i) => i,
+                    ViewSlot::CompareCompanion(_) => 0,
+                },
+                &name,
+                action,
+            );
         }
     }
-    if let Some((name, action)) = app.views[index].forms.button.take() {
-        run_button(app, index, &name, action);
-    }
     if copy_selected {
-        app.execute("edit.copy");
+        app.copy_selected_text_slot(slot, ui.ctx());
     }
-    if let Some(element) = app.views.get_mut(index).and_then(|view| view.pending_nanodoc_copy.take()) {
-        app.copy_nanodoc_element(index, element, ui.ctx());
+    if let Some(element) = app.view_mut(slot).and_then(|view| view.pending_nanodoc_copy.take()) {
+        app.copy_nanodoc_element_slot(slot, element, ui.ctx());
     }
     // Read mode hides the tools (#2646), and full screen is the page and nothing else (#1459);
-    // the quick tools come back with the window.
-    if app.mode != crate::Mode::Read && !app.full_screen {
+    // side-by-side compare also hides duplicate floating bars so both panes stay uncluttered.
+    if let ViewSlot::Tab(index) = slot
+        && app.mode != crate::Mode::Read
+        && !app.full_screen
+        && !crate::compare_ui::is_side_by_side_half_slot(app, slot)
+    {
         // The page nearest the left edge, whose margin the bar sits in.
         let page_left = app.views[index].screen_rects.iter().map(|(_, r)| r.left()).reduce(f32::min);
         quick_bar(app, avail, page_left, ui);

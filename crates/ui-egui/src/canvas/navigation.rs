@@ -114,6 +114,11 @@ impl DocView {
         self.current = page;
     }
 
+    /// Whether a programmatic scroll jump (`goto` / `goto_point`) is still pending layout consumption.
+    pub(crate) fn has_pending_goto(&self) -> bool {
+        self.goto.is_some() || self.goto_point.is_some()
+    }
+
     /// Reveal a user-space rectangle without changing zoom, centred where the scroll bounds allow.
     pub(crate) fn reveal_rect(&mut self, page: usize, rect: [f32; 4], info: &DocInfo) {
         self.go_to_page(page);

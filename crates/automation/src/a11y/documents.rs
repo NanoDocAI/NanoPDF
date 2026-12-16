@@ -172,12 +172,140 @@ impl Automation {
         Ok((old, new))
     }
 
-    pub(crate) fn doc_compare(&self, a: &Args) -> Result<Value> {
+    fn compare_mode(a: &Args<'_>) -> Result<&'static str> {
+        match a.opt_str("mode")?.unwrap_or("local") {
+            "local" => Ok("local"),
+            "nanodoc" => Ok("nanodoc"),
+            other => Err(ToolError::InvalidArgs(format!("mode must be local or nanodoc, not {other}"))),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_nanodoc_compare(
+        &mut self,
+        old: nanopdf_engine::DocId,
+        new: nanopdf_engine::DocId,
+        a: &Args,
+    ) -> Result<(nanopdf_engine::compare::NanoDocComparison, &'static str)> {
+        if a.opt_bool("accept_upload")? != Some(true) {
+            return Err(ToolError::InvalidArgs("pass accept_upload: true to send both saved PDFs to the configured NanoDoc gateway".into()));
+        }
+        let force = a.opt_bool("force")?.unwrap_or(false);
+        let cache = self.checked_nanodoc_diff_cache()?;
+        let settings = self
+            .nanodoc_account
+            .as_ref()
+            .filter(|account| account.signed_in())
+            .map(nanopdf_engine::nanodoc::NanoDocAccountSession::compare_settings)
+            .unwrap_or_else(|| self.nanodoc_settings.clone());
+        let scope = self
+            .nanodoc_account
+            .as_ref()
+            .filter(|account| account.signed_in())
+            .map(|account| account.cache_scope().to_owned())
+            .unwrap_or_else(|| nanopdf_engine::nanodoc::NanoDocCache::credential_scope(&settings.access_token));
+        let job = self
+            .session
+            .nanodoc_diff_job(old, new, settings)
+            .map_err(failed)?
+            .with_auth(self.nanodoc_account.as_ref().and_then(nanopdf_engine::nanodoc::NanoDocAccountSession::auth))
+            .with_cache(cache, scope, force);
+        let old_generation = self.session.get(old).ok_or_else(|| failed("no such document"))?.edit_generation();
+        let new_generation = self.session.get(new).ok_or_else(|| failed("no such document"))?.edit_generation();
+        let cached =
+            job.run_cached_detailed_with_progress(nanopdf_engine::nanodoc::DiffProgress::default(), None).map_err(|error| failed(error.message))?;
+        let resolved = self
+            .session
+            .resolve_nanodoc_diff_with_rotations(old, new, cached.data, &cached.left_rotations, &cached.right_rotations)
+            .map_err(failed)?;
+        self.nanodoc_comparisons.insert((old, new), crate::CachedNanoDocComparison { comparison: resolved.clone(), old_generation, new_generation });
+        Ok((resolved, cached.source))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn nanodoc_comparison_for_use(
+        &mut self,
+        old: nanopdf_engine::DocId,
+        new: nanopdf_engine::DocId,
+        a: &Args,
+    ) -> Result<nanopdf_engine::compare::NanoDocComparison> {
+        let old_gen = self.session.get(old).map(|d| d.edit_generation());
+        let new_gen = self.session.get(new).map(|d| d.edit_generation());
+        if let Some(cached) = self.nanodoc_comparisons.get(&(old, new)) {
+            if Some(cached.old_generation) == old_gen && Some(cached.new_generation) == new_gen {
+                return Ok(cached.comparison.clone());
+            }
+            self.nanodoc_comparisons.remove(&(old, new));
+            if a.opt_bool("accept_upload")? != Some(true) {
+                return Err(failed(
+                    "NanoDoc comparison is out of date after editing a document; save both documents and re-run doc_compare (or pass accept_upload: true)",
+                ));
+            }
+        }
+        Ok(self.run_nanodoc_compare(old, new, a)?.0)
+    }
+
+    pub(crate) fn doc_compare(&mut self, a: &Args) -> Result<Value> {
         use nanopdf_engine::compare::Kind;
         let (old, new) = self.compare_ids(a)?;
-        let c = self.session.compare(old, new).map_err(failed)?;
         let limit = a.opt_int("limit")?.unwrap_or(500).max(1) as usize;
         let r2 = |r: &[f64; 4]| r.map(|v| (v * 100.0).round() / 100.0);
+
+        if Self::compare_mode(a)? == "nanodoc" {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use nanopdf_engine::nanodoc::DiffCategory;
+                let (nd, source) = self.run_nanodoc_compare(old, new, a)?;
+                let side_json = |s: &nanopdf_engine::compare::ResolvedSide| {
+                    let boxes = if !s.span_boxes.is_empty() {
+                        &s.span_boxes
+                    } else if !s.block_boxes.is_empty() {
+                        &s.block_boxes
+                    } else {
+                        &s.anchor_boxes
+                    };
+                    json!({
+                        "text": s.display_text,
+                        "page": s.primary_page().map(|p| p + 1),
+                        "rects": boxes.iter().map(|b| json!({ "page": b.page + 1, "rect": r2(&b.rect) })).collect::<Vec<_>>(),
+                    })
+                };
+                let changes: Vec<Value> = nd
+                    .items
+                    .iter()
+                    .take(limit)
+                    .map(|item| {
+                        json!({
+                            "id": item.id.to_string(),
+                            "kind": format!("{:?}", item.category).to_lowercase(),
+                            "main_type": item.main_type,
+                            "sub_type": item.sub_type,
+                            "old": side_json(&item.left),
+                            "new": side_json(&item.right),
+                        })
+                    })
+                    .collect();
+                return Ok(json!({
+                    "mode": "nanodoc",
+                    "result_source": source,
+                    "identical": nd.identical(),
+                    "total": nd.items.len(),
+                    "replaced": nd.count_by_category(DiffCategory::Replace),
+                    "inserted": nd.count_by_category(DiffCategory::Insert),
+                    "deleted": nd.count_by_category(DiffCategory::Delete),
+                    "faulty": nd.count_by_category(DiffCategory::Faulty),
+                    "format": nd.count_by_category(DiffCategory::Format),
+                    "changes": changes,
+                }));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = limit;
+                return Err(failed("NanoDoc comparison is available only in the native client"));
+            }
+        }
+
+        let c = self.session.compare(old, new).map_err(failed)?;
         let side =
             |s: &nanopdf_engine::compare::Side| json!({ "text": s.text, "page": s.page + 1, "rects": s.rects.iter().map(r2).collect::<Vec<_>>() });
         let list: Vec<Value> = c
@@ -192,6 +320,7 @@ impl Automation {
             Vec::new()
         };
         Ok(json!({
+            "mode": "local",
             "visual": visual,
             "identical": c.identical(),
             "replaced": c.count(Kind::Replaced),
@@ -203,9 +332,21 @@ impl Automation {
         }))
     }
 
-    pub(crate) fn doc_compare_report(&self, a: &Args) -> Result<Value> {
+    pub(crate) fn doc_compare_report(&mut self, a: &Args) -> Result<Value> {
         let (old, new) = self.compare_ids(a)?;
-        let bytes = self.session.compare_report(old, new).map_err(failed)?;
+        let bytes = if Self::compare_mode(a)? == "nanodoc" {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let nd = self.nanodoc_comparison_for_use(old, new, a)?;
+                self.session.compare_nanodoc_report(old, new, &nd, false).map_err(failed)?
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                return Err(failed("NanoDoc comparison is available only in the native client"));
+            }
+        } else {
+            self.session.compare_report(old, new).map_err(failed)?
+        };
         let path = self.resolve(a.str("path")?, true)?;
         write_atomic(&path, &bytes)?;
         Ok(json!({ "path": path.to_string_lossy(), "bytes": bytes.len() }))
@@ -213,7 +354,25 @@ impl Automation {
 
     pub(crate) fn doc_compare_mark(&mut self, a: &Args) -> Result<Value> {
         let (old, new) = self.compare_ids(a)?;
-        let n = self.session.mark_differences(old, new).map_err(failed)?;
+        let n = if Self::compare_mode(a)? == "nanodoc" {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let nd = self.nanodoc_comparison_for_use(old, new, a)?;
+                let n = self.session.mark_nanodoc_differences(new, &nd, false).map_err(failed)?;
+                if let (Some(new_gen), Some(entry)) =
+                    (self.session.get(new).map(|d| d.edit_generation()), self.nanodoc_comparisons.get_mut(&(old, new)))
+                {
+                    entry.new_generation = new_gen;
+                }
+                n
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                return Err(failed("NanoDoc comparison is available only in the native client"));
+            }
+        } else {
+            self.session.mark_differences(old, new).map_err(failed)?
+        };
         Ok(json!({ "comments": n }))
     }
 }

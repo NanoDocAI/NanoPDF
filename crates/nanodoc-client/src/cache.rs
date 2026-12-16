@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const MAX_RESULT: u64 = 64 * 1024 * 1024;
-const MEMORY_BUDGET: u64 = 64 * 1024 * 1024;
-const DISK_BUDGET: u64 = 512 * 1024 * 1024;
-const MAX_KEYS: usize = 4096;
-const MAX_FILES: usize = MAX_KEYS * 2 + 128;
+pub(crate) const MAX_RESULT: u64 = 64 * 1024 * 1024;
+pub(crate) const MEMORY_BUDGET: u64 = 64 * 1024 * 1024;
+pub(crate) const DISK_BUDGET: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_KEYS: usize = 4096;
+pub(crate) const MAX_FILES: usize = MAX_KEYS * 2 + 128;
 
 #[derive(Clone)]
 pub struct CachedParse {
@@ -118,8 +118,18 @@ impl NanoDocCache {
         digest(key.trim().as_bytes())
     }
 
+    /// Compute the deterministic block-cache key for a gateway URL, PDF snapshot, and account scope.
+    pub fn cache_key_for_base(base_url: &str, bytes: &[u8], scope: &str) -> Result<String, String> {
+        let (normalized, _) = crate::client::gateway_url(base_url).map_err(|error| error.to_string())?;
+        Ok(Self::key_for_normalized(normalized.as_str(), bytes, scope))
+    }
+
+    fn key_for_normalized(base_url: &str, bytes: &[u8], scope: &str) -> String {
+        format!("blocks-v1-{}", digest(format!("{}\n{}\n{}", base_url, digest(scope.as_bytes()), digest(bytes)).as_bytes()))
+    }
+
     fn key(client: &NanoDocClient, bytes: &[u8], scope: &str) -> String {
-        format!("blocks-v1-{}", digest(format!("{}\n{}\n{}", client.cache_base(), digest(scope.as_bytes()), digest(bytes)).as_bytes()))
+        Self::key_for_normalized(client.cache_base(), bytes, scope)
     }
 
     /// Old character results and receipts are deleted, never read or migrated.
@@ -311,6 +321,36 @@ impl NanoDocCache {
             }
         }
         Ok(())
+    }
+
+    /// Clear the cached result and task receipt for one document snapshot.
+    /// Returns `1` if the task is currently busy and was retained; `0` otherwise.
+    pub fn clear_entry(&self, base_url: &str, bytes: &[u8], scope: &str) -> Result<usize, String> {
+        if scope.is_empty() {
+            return Ok(0);
+        }
+        let key = Self::cache_key_for_base(base_url, bytes, scope)?;
+        {
+            let entries = self.entries.lock().map_err(|_| "NanoDoc cache state is unavailable")?;
+            if let Some(slot) = entries.get(&key) {
+                if let Ok(mut entry) = slot.try_lock() {
+                    entry.result = None;
+                    entry.bytes = 0;
+                    entry.job_id = None;
+                } else if self.directory.is_none() {
+                    return Ok(1);
+                }
+            }
+        }
+        if self.directory.as_ref().is_none_or(|dir| !dir.exists()) {
+            return Ok(0);
+        }
+        let Some(_guard) = self.try_file_lock(&key)? else {
+            return Ok(1);
+        };
+        self.remove(&key, "json")?;
+        self.remove(&key, "job")?;
+        Ok(0)
     }
 
     /// Clear completed results and task receipts.
@@ -539,15 +579,19 @@ impl NanoDocCache {
     }
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn result_checksum(result: &ParseResult) -> Result<String, String> {
+    json_checksum(result)
+}
+
+pub(crate) fn json_checksum(value: &impl Serialize) -> Result<String, String> {
     struct HashWriter(Sha256);
     impl Write for HashWriter {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -559,20 +603,20 @@ fn result_checksum(result: &ParseResult) -> Result<String, String> {
         }
     }
     let mut writer = LimitedWriter { inner: HashWriter(Sha256::new()), count: 0, limit: MAX_RESULT };
-    serde_json::to_writer(&mut writer, result).map_err(|_| "NanoDoc result exceeds the cache size limit")?;
+    serde_json::to_writer(&mut writer, value).map_err(|_| "NanoDoc result exceeds the cache size limit")?;
     Ok(hex(&writer.inner.0.finalize()))
 }
 
-fn result_size(value: &impl Serialize, limit: u64) -> Result<u64, String> {
+pub(crate) fn result_size(value: &impl Serialize, limit: u64) -> Result<u64, String> {
     let mut writer = LimitedWriter { inner: std::io::sink(), count: 0, limit };
     serde_json::to_writer(&mut writer, value).map_err(|_| "NanoDoc result exceeds the cache size limit")?;
     Ok(writer.count)
 }
 
-struct LimitedWriter<W> {
-    inner: W,
-    count: u64,
-    limit: u64,
+pub(crate) struct LimitedWriter<W> {
+    pub(crate) inner: W,
+    pub(crate) count: u64,
+    pub(crate) limit: u64,
 }
 impl<W: Write> Write for LimitedWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -588,7 +632,7 @@ impl<W: Write> Write for LimitedWriter<W> {
     }
 }
 
-fn private_options() -> OpenOptions {
+pub(crate) fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(unix)]
@@ -599,7 +643,7 @@ fn private_options() -> OpenOptions {
     options
 }
 
-fn reject_link(path: &Path) -> Result<(), String> {
+pub(crate) fn reject_link(path: &Path) -> Result<(), String> {
     match path.symlink_metadata() {
         Ok(metadata) if !metadata.is_file() => Err("NanoDoc cache entry must be a regular file, not a link".into()),
         Ok(_) => Ok(()),
@@ -608,7 +652,7 @@ fn reject_link(path: &Path) -> Result<(), String> {
     }
 }
 
-fn prepare_directory(path: &Path) -> Result<(), String> {
+pub(crate) fn prepare_directory(path: &Path) -> Result<(), String> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -681,6 +725,36 @@ mod tests {
         assert!(cache.write(&key, "json", &"this exceeds the permitted size", 4).is_err());
         assert_eq!(cache.read(&key, "json", 128).unwrap().unwrap(), br#""old""#);
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn clear_entry_removes_only_the_targeted_document_and_retains_other_entries() {
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!("nanodoc-clear-entry-{}", digest(&random)));
+        prepare_directory(&directory).unwrap();
+        let cache = NanoDocCache::persistent(directory.clone());
+        let base_url = "https://example.test/nanodoc";
+        let key_a = NanoDocCache::cache_key_for_base(base_url, b"doc-a", "account-a").unwrap();
+        let key_b = NanoDocCache::cache_key_for_base(base_url, b"doc-b", "account-a").unwrap();
+        for key in [&key_a, &key_b] {
+            cache.write(key, "json", &"synthetic cached payload", 1024).unwrap();
+            cache.write(key, "job", &Receipt { key: key.clone(), job_id: "7".into() }, 1024).unwrap();
+        }
+        assert_eq!(cache.clear_entry(base_url, b"doc-a", "account-a").unwrap(), 0);
+        assert!(!directory.join(format!("{key_a}.json")).exists());
+        assert!(!directory.join(format!("{key_a}.job")).exists());
+        assert!(directory.join(format!("{key_b}.json")).exists());
+        assert!(directory.join(format!("{key_b}.job")).exists());
+
+        let guard = cache.lock(&key_b).unwrap();
+        assert_eq!(cache.clear_entry(base_url, b"doc-b", "account-a").unwrap(), 1);
+        assert!(directory.join(format!("{key_b}.json")).exists());
+        drop(guard);
+        assert_eq!(cache.clear_entry(base_url, b"doc-b", "account-a").unwrap(), 0);
+        assert!(!directory.join(format!("{key_b}.json")).exists());
+        assert!(!directory.join(format!("{key_b}.job")).exists());
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
