@@ -374,7 +374,9 @@ pub(crate) fn side_page_bar_update(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(8.0);
             ui.label(egui::RichText::new(format!("/ {total}")).small().color(t.text_muted));
-            let resp = ui.add_sized(vec2(36.0, 18.0), egui::TextEdit::singleline(buf).id(input_id).align(egui::Align2::CENTER_CENTER));
+            let resp = ui
+                .add_sized(vec2(36.0, 18.0), egui::TextEdit::singleline(buf).id(input_id).align(egui::Align2::CENTER_CENTER))
+                .accessible_name(format!("{}: {file_name}", tl!("Current page")));
             if resp.lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
                 && let Ok(p) = buf.trim().parse::<usize>()

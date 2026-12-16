@@ -2335,3 +2335,48 @@ fn toggling_nanodoc_switch_in_one_comparison_does_not_affect_other_comparisons()
         p.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+#[test]
+fn side_by_side_footer_and_rail_inputs_have_accessible_names() {
+    use nanopdf_engine::compare::{CompareOutcome, resolve_nanodoc_diff};
+    use nanopdf_engine::nanodoc::NanoDocDiffData;
+    use std::sync::Arc;
+
+    // Local side-by-side workspace: both pane footer page inputs pass accessibility check.
+    let local_h = side_by_side();
+    local_h.check_accessibility();
+
+    // NanoDoc side-by-side workspace: footer page inputs, rail counter input, and rail badges pass.
+    let s = Session::new();
+    let v1 = s.create_from_text("t", "First line old.").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "First line new.").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+        let mut app = NanoPdfApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("v1.pdf", None, v1.clone()).unwrap();
+        app.open_bytes("v2.pdf", None, v2.clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    let old_id = h.state().views[0].id;
+    let new_id = h.state().views[1].id;
+    let payload: NanoDocDiffData = serde_json::from_value(serde_json::json!({
+        "diffs": [{
+            "id": 0,
+            "main_type": "chars_replace",
+            "left": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "First line old."}],
+            "right": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "First line new."}]
+        }]
+    }))
+    .unwrap();
+    let resolved = resolve_nanodoc_diff(h.state().session.get(old_id).unwrap(), h.state().session.get(new_id).unwrap(), Arc::new(payload));
+    {
+        let app = h.state_mut();
+        let mut cmp = nanopdf_ui_egui::compare_ui::CompareState::new(old_id, new_id, CompareOutcome::NanoDoc(resolved), true, false);
+        cmp.selected = Some(0);
+        app.set_compare_state(cmp);
+        app.right = Some(RightPanel::Compare);
+    }
+    h.run_steps(3);
+    h.check_accessibility();
+}

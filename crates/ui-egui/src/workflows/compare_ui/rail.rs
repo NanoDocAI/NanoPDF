@@ -1046,14 +1046,16 @@ fn draw_diff_rail(
         rail_ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             ui.add_space(left_pad);
-            let resp = ui.add_sized(
-                vec2(input_w, 20.0),
-                egui::TextEdit::singleline(&mut s.index_input)
-                    .id(egui::Id::unique("compare-rail-index"))
-                    .font(counter_font.clone())
-                    .margin(egui::Margin::symmetric(2, 2))
-                    .align(egui::Align2::CENTER_CENTER),
-            );
+            let resp = ui
+                .add_sized(
+                    vec2(input_w, 20.0),
+                    egui::TextEdit::singleline(&mut s.index_input)
+                        .id(egui::Id::unique("compare-rail-index"))
+                        .font(counter_font.clone())
+                        .margin(egui::Margin::symmetric(2, 2))
+                        .align(egui::Align2::CENTER_CENTER),
+                )
+                .accessible_name(format!("{} / {total}", tl!("Differences")));
             if resp.lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
                 && total > 0
@@ -1171,6 +1173,7 @@ fn draw_diff_rail(
             let badge_rect = Rect::from_center_size(row_rect.center(), vec2(18.0, 18.0));
             let hit_rect = badge_rect.expand(3.0);
             let resp = crate::theme::hand(ui.interact(hit_rect, ui.scope_id().with(("compare-rail-item", item.idx)), egui::Sense::click()));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("#{} {}", item.idx + 1, item.tip)));
             if is_selected {
                 ui.painter().rect_filled(row_rect, 0.0, item.color.gamma_multiply(0.12));
                 if rail_view_rect.intersects(badge_rect) {
