@@ -10,6 +10,14 @@ mod cache;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cache::{CachedParse, NanoDocCache};
 #[cfg(not(target_arch = "wasm32"))]
+mod diff_client;
+#[cfg(not(target_arch = "wasm32"))]
+pub use diff_client::{DiffDownload, DiffError, DiffJob, DiffJobStatus, DiffProgress, DiffSideStatus, DiffStage};
+#[cfg(not(target_arch = "wasm32"))]
+mod diff_cache;
+#[cfg(not(target_arch = "wasm32"))]
+pub use diff_cache::{CachedDiff, DiffCache};
+#[cfg(not(target_arch = "wasm32"))]
 mod auth;
 #[cfg(not(target_arch = "wasm32"))]
 pub use auth::NanoDocAccount;
@@ -120,6 +128,12 @@ mod tests {
         }
     }
 }
+
+pub mod diff;
+pub use diff::{
+    DiffCategory, DiffFilterGroup, NanoDocAnchor, NanoDocDiffData, NanoDocDiffElement, NanoDocDiffId, NanoDocDiffItem, NanoDocDiffRange,
+    NanoDocGeometrySpan, NanoDocPageLocation, NanoDocRangeGeometry, diff_type_label,
+};
 
 pub mod selection;
 pub use selection::{SelectionDocument, TableRegion, markdown_to_clipboard};

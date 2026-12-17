@@ -26,6 +26,14 @@ pub fn right_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
     let bm_editable = app.session.get(id).is_some_and(|d| d.allows_assembly() && d.read_only_reason.is_none());
     // Prepare a form is open: the Fields panel orders tabs.
     let preparing = app.is_preparing();
+    let compare_session_idx = crate::compare_ui::session_index_for_doc(app, id);
+    let compare_host = compare_session_idx.and_then(|si| app.compare_sessions.get(si)).map(|s| s.host_id);
+    let compare_host_name = compare_host.and_then(|hid| app.session.get(hid).map(|d| d.name.clone()));
+    let compare_freshness = compare_host.map_or(Default::default(), |hid| app.compare_freshness_for(hid));
+    #[cfg(not(target_arch = "wasm32"))]
+    let compare_pending = compare_session_idx.and_then(|si| app.compare_sessions.get(si)).is_some_and(|s| s.host_id == id && s.pending.is_some());
+    #[cfg(target_arch = "wasm32")]
+    let compare_pending = false;
     {
         let Some(doc) = app.session.get(id) else { return };
         let info = &doc.info;
@@ -34,7 +42,11 @@ pub fn right_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
         let sig_expanded = &mut app.sig_expanded;
         let a11y = &mut app.a11y;
         let tags_state = &mut app.tags_state;
-        let compare = &app.compare;
+        let mut no_compare = None;
+        let compare = match compare_session_idx.and_then(|si| app.compare_sessions.get_mut(si)) {
+            Some(session) => &mut session.state,
+            None => &mut no_compare,
+        };
         let comment_allowed = doc.allows_annotation();
         // A dialog or the palette owns the keyboard: the panel leaves Escape to it.
         let modal = app.dialog.is_some() || app.palette_open;
@@ -54,7 +66,7 @@ pub fn right_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
                     RightPanel::Accessibility => ("Accessibility Checker", None),
                     RightPanel::Tags => ("Tags", None),
                     RightPanel::Search => ("Search", None),
-                    RightPanel::Compare => ("Compare", compare.as_ref().filter(|c| c.new == id).map(|c| c.result.changes.len())),
+                    RightPanel::Compare => ("Compare", compare.as_ref().filter(|c| compare_host.unwrap_or(c.new) == id).map(|c| c.item_count())),
                 };
                 // Comments count like Acrobat (no replies); the replies go in small text below.
                 let replies = if panel == RightPanel::Comments { crate::comments_panel::reply_count(info) } else { 0 };
@@ -272,7 +284,20 @@ pub fn right_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
                         panel_edit = edit;
                     }
                     RightPanel::Search => crate::search_ui::panel(ui, &t, view, info.pages.len()),
-                    RightPanel::Compare => compare_action = crate::compare_ui::panel(ui, &t, compare, id),
+                    RightPanel::Compare => {
+                        compare_action = crate::compare_ui::panel(
+                            ui,
+                            &t,
+                            compare,
+                            crate::compare_ui::ComparePanelCtx {
+                                id,
+                                host: compare_host,
+                                host_name: compare_host_name.as_deref(),
+                                freshness: compare_freshness,
+                                pending: compare_pending,
+                            },
+                        );
+                    }
                     RightPanel::Attachments => {
                         let attachable = doc.allows_modification() && doc.read_only_reason.is_none();
                         if attachable {
@@ -389,7 +414,7 @@ pub fn right_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
         app.a11y_action(index, a);
     }
     if let Some(a) = compare_action {
-        app.compare_action(index, a);
+        app.compare_action(a);
     }
     match sig_action {
         Some(crate::sign_ui::PanelAction::Validate) => app.run_command("sign.validate"),

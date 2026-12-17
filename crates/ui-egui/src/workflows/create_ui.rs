@@ -121,6 +121,7 @@ impl NanoPdfApp {
         self.session.set_reading_colors(id, self.reading_colors);
         let info = &self.session.get(id).ok_or("the new document could not be opened")?.info;
         let mut view = crate::DocView::new(id, info, self.view_defaults);
+        view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
         if self.full_screen {
             view.enter_presentation();
         }

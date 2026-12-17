@@ -10,9 +10,9 @@ CheckBox "Text" [on]
 CheckBox "Visual" [on]
 Button "Side by side"
 Button "New file only"
+Button "Recompare"
 Button "Mark as comments"
 Button "Report…"
-Button "Clear"
 Label = "Replaced · page 1"
 Button "\"five\" → \"three\"" [off]
 Label = "Replaced · page 1"

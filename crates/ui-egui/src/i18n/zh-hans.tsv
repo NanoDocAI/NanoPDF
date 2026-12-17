@@ -2652,6 +2652,13 @@ animation effects	Off	关
 	NanoDoc cache cleanup could not start	无法启动 NanoDoc 缓存清理
 	NanoDoc cached results and task receipts cleared	已清理 NanoDoc 解析缓存和任务记录
 	NanoDoc cached results and task receipts cleared; busy tasks retained	已清理 NanoDoc 解析缓存和任务记录，进行中的任务已保留
+	Cleared NanoDoc cache for this document. Reopening or reparsing will upload again.	已清除当前文档的 NanoDoc 缓存，下次打开或重新解析将重新上传。
+	Cleared NanoDoc cache for this comparison. Reopening or recomparing will upload again.	已清除当前比对的 NanoDoc 缓存，下次打开或重新比对将重新上传。
+	Auto-enable NanoDoc enhancement	自动开启 NanoDoc 增强
+	Automatically turn on NanoDoc enhancement when opening a document (while signed in).	在已登录状态下，打开文档后默认开启 NanoDoc 增强。
+	Clear all NanoDoc cached results	清除全部 NanoDoc 缓存
+	Clearing…	正在清除…
+	Remove cached NanoDoc document and comparison results from disk.	从磁盘中移除所有已缓存的 NanoDoc 文档解析与比对结果。
 	NanoDoc: preparing enhancement…	NanoDoc：正在准备增强…
 	NanoDoc: uploading…	NanoDoc：正在上传…
 	NanoDoc: parsing…	NanoDoc：正在解析…
@@ -2761,3 +2768,66 @@ animation effects	Off	关
 # Save blocked (locked / access denied / read-only) toast.
 	Couldn't save “{name}”: the file is read-only. Remove the read-only attribute or use Save as… ({e})	无法保存“{name}”：文件为只读，请取消只读属性或使用“另存为…”（{e}）
 	Couldn't save “{name}”: the file may be open in another app (such as WPS) or lack write permission. Close it and retry, or use Save as… ({e})	无法保存“{name}”：文件可能正被其他程序（如 WPS）占用或缺少写入权限，请关闭占用程序后重试或使用“另存为…”（{e}）
+
+# Compare enhancements (file picker, NanoDoc cloud diff, diff rail, filters).
+	Select older PDF…	选择基准 PDF…
+	Select newer PDF…	选择对比 PDF…
+	Swap old and new files	互换新旧文件
+	NanoDoc cloud comparison	NanoDoc 云端比对
+	NanoDoc Cloud Comparison	NanoDoc 云端智能比对
+	Local Fast Comparison	本地快速比对
+	NanoDoc: sign in for cloud semantic comparison	NanoDoc：登录后开启云端智能比对
+	NanoDoc cloud comparison is on (click to switch to local)	NanoDoc 云端比对已开启（点击切换本地快速比对）
+	NanoDoc cloud comparison is off (click to enable)	NanoDoc 云端比对已关闭（点击开启）
+	Semantic paragraph, table, header/footer, and typo comparison via NanoDoc.	通过 NanoDoc 进行语义段落、表格、页眉页脚与错别字比对。
+	Offline word & visual comparison. Click the NanoDoc icon to use cloud comparison.	离线词级与视觉比对。点击 NanoDoc 图标可启用云端智能比对。
+	Offline word & visual comparison. Click the NanoDoc icon to sign in for cloud comparison.	离线词级与视觉比对。点击 NanoDoc 图标可登录并启用云端智能比对。
+	Save "{name}" before sending it to NanoDoc, or use local comparison.	请先保存“{name}”再发送至 NanoDoc，或切换为本地比对。
+	"{name}" is encrypted or dynamic XFA and cannot be uploaded to NanoDoc.	“{name}”为加密或动态 XFA 文档，无法上传至 NanoDoc。
+	"{name}" does not permit copying text.	“{name}”禁止复制文本。
+	Choose two different files to compare.	请选择两份不同的文档进行比对。
+	Uploading files…	正在上传文件…
+	Parsing document content…	正在解析文档内容…
+	Comparing document differences…	正在比对文档差异…
+	Fetching comparison results…	正在获取比对结果…
+	Use local comparison	切换本地比对
+	All differences	所有差异点
+	All differences ({n})	所有差异点 ({n})
+	Filter ({n})	筛选 ({n})
+	Click a number to filter what is shown	请点击数字以筛选显示的内容
+	Differences	差异列表
+	Previous difference	上一处差异
+	Next difference	下一处差异
+	Filter active	已启用筛选
+	No matching differences.	无匹配的差异项。
+	Changed	改动
+	Added	新增
+	Removed	删除
+	Typo	错别字
+	File exceeds the 200 MiB upload limit.	文件超出 200 MiB 上传限制。
+	File exceeds the server upload limit.	文件超出服务端上传大小限制。
+	Encrypted or password-protected documents cannot be uploaded to NanoDoc.	加密或受密码保护的文档无法上传至 NanoDoc。
+	One of the selected PDFs could not be accepted by NanoDoc.	所选 PDF 格式不被 NanoDoc 支持或已损坏。
+	Upload quota or rate limit reached; try again later.	上传额度或频率已达上限，请稍后再试。
+	NanoDoc sign-in expired; please sign in again.	NanoDoc 登录已过期，请重新登录。
+	Access denied; check your NanoDoc account or quota.	访问被拒绝，请检查 NanoDoc 账号或剩余额度。
+	Cloud comparison timed out; you can retry or use local fast comparison.	云端比对超时，可重试或切换本地快速比对。
+	Network error while communicating with NanoDoc; check your connection or switch to local comparison.	连接 NanoDoc 网络异常，请检查网络或切换本地快速比对。
+	Comparison cancelled.	已取消比对。
+	Could not read the comparison result from NanoDoc; please retry or use local comparison.	无法读取 NanoDoc 比对结果，请重试或切换本地快速比对。
+	Cloud comparison failed; please retry or switch to local fast comparison.	云端比对失败，请重试或切换本地快速比对。
+	Could not start NanoDoc cloud comparison.	无法启动 NanoDoc 云端比对。
+	Cloud comparison stopped unexpectedly.	云端比对任务意外中断。
+	The selected document tab is no longer open.	所选文档标签页已关闭。
+	Could not open the selected PDF file.	无法打开所选 PDF 文件。
+	Exit compare	退出比对
+	Recompare	重新比对
+	Document modified	文档已修改
+	Document changed since last comparison.	文档自上次比对后已修改。
+	Document changed — save before NanoDoc recompare.	文档已修改，请先保存后再使用 NanoDoc 重新比对。
+	Sync scroll	同步滚动
+	Drag to resize panes	拖动调整左右视图比例
+	Cached	已缓存
+	Currently comparing with "{name}".	正在与“{name}”进行比对。
+	Currently participating in an active comparison.	当前正在参与比对。
+	Return to compare	回到比对

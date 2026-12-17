@@ -9317,8 +9317,8 @@ milestone = "M12"
 status = "shipped"
 commands = ["doc.compare"]
 tools = ["doc_compare", "doc_compare_mark"]
-evidence = ["crates/compare/src/lib.rs::insertions_deletions_and_replacements", "crates/engine/src/tests.rs::comparing_two_versions_of_a_document", "crates/automation/tests/it/automation.rs::comparing_documents_through_tools", "crates/ui-egui/tests/it/compare.rs::compare_two_versions"]
-notes = "Word-level Myers diff with patience anchors for long files; replaced/inserted/deleted shaded on the new file, listed in the Compare panel, or added as comments."
+evidence = ["crates/compare/src/lib.rs::insertions_deletions_and_replacements", "crates/engine/src/tests.rs::comparing_two_versions_of_a_document", "crates/engine/src/compare_nanodoc.rs::resolves_spans_anchors_and_user_space_coordinates", "crates/nanodoc-client/src/diff_tests.rs::diff_round_trip_uploads_left_and_right_polls_stages_and_downloads_json", "crates/automation/tests/it/automation.rs::comparing_documents_through_tools", "crates/automation/tests/it/nanodoc.rs::doc_compare_supports_nanodoc_mode_caching_marking_and_report", "crates/ui-egui/tests/it/compare.rs::compare_two_versions"]
+notes = "Offline word-level Myers diff with patience anchors for long files, plus optional NanoDoc cloud semantic diff (paragraphs, tables, headers/footers, typos, spans and glyph fallback, mode: nanodoc); shaded on both documents, listed in the virtual-scrolled Compare panel, or added as undoable comments."
 
 [[feature]]
 id = "misc.compare-visual"
@@ -9342,7 +9342,7 @@ status = "shipped"
 commands = ["doc.compare"]
 tools = []
 evidence = ["crates/ui-egui/tests/it/compare.rs::compare_two_versions"]
-notes = "After Compare files the document area splits (when the old version is open in a tab and the window is at least 1000 px wide; the Compare panel's Side by side / New file only toggles it): the old file on the left, the new on the right, each a page view of its own with its shading (deleted and replaced on the old, inserted and replaced on the new, visual differences on both). The half the pointer is over leads: the other takes its zoom, fit, layout, rotation and scroll offset; a change clicked in the panel jumps both halves to their side of it. Clear ends it. Still missing against Acrobat: scrolling by matching content rather than by offset (pages of different sizes drift), and the comparison kept when the old file's tab closes."
+notes = "Compare Files supports open-tab dropdowns, Browse… disk selection, and old/new swap on both sides. In side-by-side view the document area splits into 3 columns (old file | middle diff rail with stepper, semantic icons and leader lines | new file), each with independent bottom page jump bars and independent scrolling by default (matching the web viewer, with an optional Sync scroll toggle in the top bar and synced zoom). Clicking a change on the rail or in the virtual-scrolled drawer jumps both halves to their anchor positions. Recompare refreshes after edits; Exit compare / Clear ends it. Still missing against Acrobat: continuous offset-free alignment while scrolling documents of different page sizes, and keeping the comparison when the old file's tab closes."
 
 [[feature]]
 id = "misc.compare-report"
@@ -9366,7 +9366,7 @@ status = "partial"
 commands = ["doc.compare"]
 tools = []
 evidence = ["crates/ui-egui/tests/it/compare.rs::compare_filters_hide_text_or_visual_changes"]
-notes = "The Compare panel's Show: Text / Visual checkboxes (both on after Compare files) hide that kind of change on both halves of a side-by-side view and bring it back: Text takes the text changes out of the list and the shading, Visual takes the visual differences out of the shading (the list holds only text changes; visual differences are counted, not listed); hiding the text does not uncover the visual differences a text change explains. The counts, Mark as comments and Report… still cover every change. Still missing against Acrobat's Filter menu: telling images, annotations, formatting and background/header-footer changes apart (the comparison finds text changes and pixel differences only, so those all fall under Visual), and Acrobat's defaults with annotations, formatting and background off. Headless: doc_compare returns every change with its kind, so an agent filters the result itself."
+notes = "Local mode: Show: Text / Visual checkboxes hide/restore text or visual changes on both halves. NanoDoc cloud mode: the top-bar All differences popover filters by category group (Paragraph, Table, Suspected, Chapter title, Header/footer) or specific diff type (e.g. faulty_wording, format_check), updating the rail, counter, shading and drawer. Still missing against Acrobat's offline Filter menu: telling images, annotations, formatting and background/header-footer changes apart without NanoDoc cloud mode. Headless: doc_compare returns every change with its kind/main_type, so an agent filters the result itself."
 
 [[feature]]
 id = "misc.compare-page-ranges"

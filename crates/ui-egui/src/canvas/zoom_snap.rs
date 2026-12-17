@@ -55,11 +55,11 @@ pub(crate) fn page_input(ui: &egui::Ui, resp: &egui::Response, xf: &PageXform, p
 
 impl NanoPdfApp {
     /// Finish a marquee gesture for the current tool.
-    pub(crate) fn finish_marquee(&mut self, index: usize, done: Marquee) {
+    pub(crate) fn finish_marquee_slot(&mut self, slot: super::ViewSlot, done: Marquee) {
         let (page, rect, view_rect) = done;
         match self.quick_tool {
             QuickTool::MarqueeZoom => {
-                let view = &mut self.views[index];
+                let Some(view) = self.view_mut(slot) else { return };
                 if rect.width() < 6.0 || rect.height() < 6.0 {
                     // A click zooms in one step around the point.
                     let z = (view.zoom * 1.5).min(64.0);
@@ -69,6 +69,7 @@ impl NanoPdfApp {
                 }
             }
             QuickTool::Snapshot => {
+                let super::ViewSlot::Tab(index) = slot else { return };
                 if view_rect[2] - view_rect[0] < 2.0 || view_rect[3] - view_rect[1] < 2.0 {
                     return;
                 }

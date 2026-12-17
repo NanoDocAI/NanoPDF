@@ -699,3 +699,109 @@ fn nanodoc_formula_copy_produces_readable_unicode_math_and_wps_compatible_html()
     assert_eq!(paragraph["plain_text"], "Spin-1 chain with 10⁻⁴ perturbation and $100 to $200 price.");
     assert!(paragraph["html"].as_str().unwrap().contains("10<sup>-4</sup> perturbation and $100 to $200 price."));
 }
+
+#[test]
+fn doc_compare_supports_nanodoc_mode_caching_marking_and_report() {
+    let root = tempfile::tempdir().unwrap();
+    let v1 = fixture();
+    let mut s2 = nanopdf_engine::Session::new();
+    let b2 = s2.create_blank(400.0, 300.0, 2).unwrap();
+    let id2 = s2.open("revised.pdf", None, b2, None).unwrap();
+    s2.apply(
+        id2,
+        nanopdf_engine::Edit::AddText {
+            page: 0,
+            text: nanopdf_engine::AddedText { text: "Revised text".into(), rect: [20.0, 60.0, 240.0, 100.0], size: 18.0, ..Default::default() },
+        },
+    )
+    .unwrap();
+    let v2 = s2.save_bytes(id2).unwrap().as_ref().clone();
+
+    std::fs::write(root.path().join("old.pdf"), &v1).unwrap();
+    std::fs::write(root.path().join("new.pdf"), &v2).unwrap();
+
+    let diff_json = json!({
+        "diffs": [
+            {
+                "id": 0,
+                "main_type": "chars_replace",
+                "left": [{
+                    "page": 0,
+                    "location": [20.0, 200.0, 240.0, 240.0],
+                    "source_text": "Native text",
+                    "ranges": [{
+                        "start": 0,
+                        "end": 6,
+                        "text": "Native",
+                        "geometry": { "spans": [{ "page": 0, "box": [20.0, 200.0, 100.0, 230.0] }] }
+                    }]
+                }],
+                "right": [{
+                    "page": 0,
+                    "location": [20.0, 200.0, 240.0, 240.0],
+                    "source_text": "Revised text",
+                    "ranges": [{
+                        "start": 0,
+                        "end": 7,
+                        "text": "Revised",
+                        "geometry": { "spans": [{ "page": 0, "box": [20.0, 200.0, 110.0, 230.0] }] }
+                    }]
+                }]
+            },
+            {
+                "id": 1,
+                "main_type": "faulty_wording",
+                "left": [],
+                "right": [{
+                    "page": 0,
+                    "location": [120.0, 200.0, 180.0, 230.0],
+                    "source_text": "typo",
+                    "ranges": [{
+                        "start": 0,
+                        "end": 4,
+                        "text": "typo",
+                        "geometry": { "spans": [{ "page": 0, "box": [120.0, 200.0, 180.0, 230.0] }] }
+                    }]
+                }]
+            }
+        ]
+    });
+
+    let gateway = Gateway::with_replies(vec![
+        json!({"job_id": 42, "status": "parsing"}).to_string().into_bytes(),
+        json!({"job_id": 42, "status": "completed"}).to_string().into_bytes(),
+        diff_json.to_string().into_bytes(),
+    ]);
+
+    let mut a = Automation::new().with_root(root.path()).unwrap().with_nanodoc_settings(gateway.settings.clone());
+    let old = call(&mut a, "doc_open", json!({"path":"old.pdf"}))["doc"].clone();
+    let new = call(&mut a, "doc_open", json!({"path":"new.pdf"}))["doc"].clone();
+
+    // Must refuse upload without explicit accept_upload: true.
+    assert!(a.call("doc_compare", &json!({"doc":new,"other":old,"mode":"nanodoc"})).is_err());
+
+    let res = call(&mut a, "doc_compare", json!({"doc":new,"other":old,"mode":"nanodoc","accept_upload":true}));
+    assert_eq!(res["mode"], "nanodoc");
+    assert_eq!(res["result_source"], "uploaded");
+    assert_eq!(res["total"], 2);
+    assert_eq!(res["replaced"], 1);
+    assert_eq!(res["faulty"], 1);
+    assert_eq!(res["changes"][0]["main_type"], "chars_replace");
+    assert_eq!(res["changes"][0]["new"]["page"], 1);
+
+    // Second call hits DiffCache without contacting gateway again.
+    let cached = call(&mut a, "doc_compare", json!({"doc":new,"other":old,"mode":"nanodoc","accept_upload":true}));
+    assert_eq!(cached["result_source"], "cache");
+
+    let marked = call(&mut a, "doc_compare_mark", json!({"doc":new,"other":old,"mode":"nanodoc","accept_upload":true}));
+    assert_eq!(marked["comments"], 2);
+
+    let report = call(&mut a, "doc_compare_report", json!({"doc":new,"other":old,"mode":"nanodoc","path":"compare-report.pdf","accept_upload":true}));
+    assert!(std::fs::read(root.path().join("compare-report.pdf")).unwrap().starts_with(b"%PDF"));
+    assert!(report["bytes"].as_u64().unwrap() > 100);
+
+    // Modifying either compared document invalidates the cached NanoDoc comparison.
+    call(&mut a, "page_reverse", json!({"doc":new}));
+    assert!(a.call("doc_compare_mark", &json!({"doc":new,"other":old,"mode":"nanodoc"})).is_err());
+    assert!(a.call("doc_compare_report", &json!({"doc":new,"other":old,"mode":"nanodoc","path":"stale-report.pdf"})).is_err());
+}

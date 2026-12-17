@@ -27,6 +27,11 @@ pub fn covers(bytes: &[u8], text: &str) -> bool {
     FontRef::new(bytes).is_ok_and(|f| text.chars().all(|c| matches!(c, '\n' | '\r') || f.charmap().map(c).is_some_and(|g| g.to_u32() != 0)))
 }
 
+/// Whether `bytes` (a valid sfnt font) maps `ch` to a non-`.notdef` glyph.
+pub fn has_glyph(bytes: &[u8], ch: char) -> bool {
+    FontRef::new(bytes).is_ok_and(|f| f.charmap().map(ch).is_some_and(|g| g.to_u32() != 0))
+}
+
 /// Names come from the program, never a caller's guessed family.
 pub fn names(bytes: &[u8]) -> Result<(String, String), String> {
     use skrifa::string::StringId;
@@ -113,6 +118,29 @@ pub fn embed(doc: &mut Document, fonts: &mut Dict, bytes: &[u8], family: &str) -
         .filter(|(_, gid)| gid.to_u32() > 0)
         .filter_map(|(cp, gid)| char::from_u32(cp).map(|c| (c.to_string(), gid)))
         .collect();
+    embed_mapping(doc, fonts, bytes, family, &mappings)
+}
+
+/// Embed `bytes` mapping only the distinct non-newline characters in `chars` that exist in the font.
+/// Keeps `/ToUnicode`, `/CIDToGIDMap`, and `/W` compact for large CJK faces while retaining full editability.
+pub fn embed_chars(doc: &mut Document, fonts: &mut Dict, bytes: &[u8], family: &str, chars: &str) -> Result<String, String> {
+    validate(bytes)?;
+    let font = FontRef::new(bytes).map_err(|e| e.to_string())?;
+    let charmap = font.charmap();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut mappings = Vec::new();
+    for ch in chars.chars() {
+        if !matches!(ch, '\n' | '\r')
+            && seen.insert(ch)
+            && let Some(gid) = charmap.map(ch)
+            && gid.to_u32() > 0
+        {
+            mappings.push((ch.to_string(), gid));
+        }
+    }
+    if mappings.is_empty() {
+        return Err("the font has no glyphs for the requested characters".into());
+    }
     embed_mapping(doc, fonts, bytes, family, &mappings)
 }
 

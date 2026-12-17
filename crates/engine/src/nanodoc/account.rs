@@ -172,6 +172,16 @@ impl NanoDocAccountSession {
         NanoDocSettings { base_url: self.base_url.clone(), access_token: String::new() }
     }
 
+    /// Settings for Compare cloud diff: uses the signed-in account regardless of single-doc enhancement state.
+    pub fn compare_settings(&self) -> NanoDocSettings {
+        if self.signed_in()
+            && let Some(account) = &self.account
+        {
+            return account.settings();
+        }
+        NanoDocSettings { base_url: self.base_url.clone(), access_token: String::new() }
+    }
+
     /// Publish a completed login and enable enhancement together.
     pub fn poll_login(&mut self) -> Result<bool, Error> {
         if let Some(login) = &mut self.desktop_login {

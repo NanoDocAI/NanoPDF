@@ -212,7 +212,7 @@ impl NanoPdfApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !was_dirty
                     && self.toast.is_none()
-                    && self.nanodoc_settings.is_enabled()
+                    && self.nanodoc_enabled_for(id)
                     && self.nanodoc_account_ui.signed_in()
                     && self.session.get(id).is_some_and(|d| d.dirty && d.security_summary().is_none() && d.xfa.is_none())
                 {

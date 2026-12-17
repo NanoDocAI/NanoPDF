@@ -883,6 +883,7 @@ impl NanoPdfApp {
                 self.session.set_reading_colors(id, self.reading_colors);
                 let Some(doc) = self.session.get(id) else { return };
                 let mut view = crate::DocView::new(id, &doc.info, self.view_defaults);
+                view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
                 if self.full_screen {
                     view.enter_presentation();
                 }

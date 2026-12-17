@@ -643,7 +643,7 @@ fn editing_pdf_closes_nanodoc_layout_with_a_notice() {
         assert!(app.apply_nanodoc_result(app.views[0].id, &result()));
         app.set_option("nanodoc-overlay", "on").unwrap();
         app.set_option(key, value).unwrap();
-        assert!(!app.nanodoc_overlay, "{key}={value} must hide layout blocks");
+        assert!(!app.views[0].nanodoc_overlay, "{key}={value} must hide layout blocks");
         assert!(app.toast.as_ref().is_some_and(|(text, _)| text.contains("PDF editing")), "{key}={value} must explain why");
         assert!(app.nanodoc_settings.is_enabled(), "enhancement stays enabled");
         assert!(app.nanodoc_document(app.views[0].id).is_some(), "entering Edit keeps recognized blocks");
@@ -652,7 +652,7 @@ fn editing_pdf_closes_nanodoc_layout_with_a_notice() {
         let mut app = app("oat_synthetic");
         app.set_option("nanodoc-overlay", "on").unwrap();
         assert!(app.execute(command));
-        assert!(!app.nanodoc_overlay, "{command} must hide layout blocks");
+        assert!(!app.views[0].nanodoc_overlay, "{command} must hide layout blocks");
         assert!(app.toast.as_ref().is_some_and(|(text, _)| text.contains("PDF editing")), "{command} must retain the notice");
         app.toast = None;
         assert!(app.execute(command));
@@ -671,12 +671,12 @@ fn edit_tab_closes_layout_checkbox_and_shows_the_notice() {
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Edit").click();
     h.run_steps(3);
-    assert!(!h.state().nanodoc_overlay);
+    assert!(!h.state().views[0].nanodoc_overlay);
     h.get_by_label("NanoDoc layout blocks were hidden for PDF editing.");
     h.state_mut().toast = None;
     h.get_by_label("Show NanoDoc layout blocks").click();
     h.run_steps(3);
-    assert!(!h.state().nanodoc_overlay, "the checkbox cannot enable diagnostics while editing");
+    assert!(!h.state().views[0].nanodoc_overlay, "the checkbox cannot enable diagnostics while editing");
     h.get_by_label("NanoDoc layout blocks were hidden for PDF editing.");
     if let Some(path) = std::env::var_os("NANOPDF_LAYOUT_EDIT_QA_IMAGE") {
         h.render().unwrap().save(path).unwrap();
@@ -699,12 +699,12 @@ fn closing_edit_panel_allows_layout_without_picking_select() {
             assert!(h.state_mut().execute("edit.edit_text"));
         }
         h.run_steps(3);
-        assert!(!h.state().nanodoc_overlay);
+        assert!(!h.state().views[0].nanodoc_overlay);
         h.get_by_label("Close panel").click();
         h.run_steps(3);
         h.get_by_label("Show NanoDoc layout blocks").click();
         h.run_steps(3);
-        assert!(h.state().nanodoc_overlay, "closing Edit must allow layout without a separate Select click (from_tab={from_tab})");
+        assert!(h.state().views[0].nanodoc_overlay, "closing Edit must allow layout without a separate Select click (from_tab={from_tab})");
         assert!(!h.state().left_open);
         assert_eq!(h.state().quick_tool, crate::QuickTool::Select);
         assert_ne!(h.state().mode, crate::Mode::Edit);
@@ -720,24 +720,24 @@ fn reading_tools_keep_nanodoc_layout_visible_and_editing_cannot_reenable_it() {
     app.set_option("nanodoc-overlay", "on").unwrap();
     for tool in ["select", "hand", "column-select"] {
         app.set_option("quick", tool).unwrap();
-        assert!(app.nanodoc_overlay, "reading with {tool} keeps layout blocks");
+        assert!(app.views[0].nanodoc_overlay, "reading with {tool} keeps layout blocks");
     }
     assert!(app.execute("edit.edit_text"));
     app.toast = None;
     app.set_option("nanodoc-overlay", "on").unwrap();
-    assert!(!app.nanodoc_overlay, "layout must stay off while editing");
+    assert!(!app.views[0].nanodoc_overlay, "layout must stay off while editing");
     assert!(app.toast.as_ref().is_some_and(|(text, _)| text.contains("PDF editing")));
     app.set_option("quick", "select").unwrap();
     app.set_option("left", "closed").unwrap();
     app.set_option("nanodoc-overlay", "on").unwrap();
-    assert!(app.nanodoc_overlay, "reading can explicitly reenable layout");
+    assert!(app.views[0].nanodoc_overlay, "reading can explicitly reenable layout");
 }
 
 #[test]
 fn nanodoc_overlay_is_session_only_and_current_snapshot_gated() {
     let mut app = app("oat_synthetic");
     let id = app.views[0].id;
-    assert!(!app.nanodoc_overlay);
+    assert!(!app.views[0].nanodoc_overlay);
     assert!(app.set_option("nanodoc-overlay", "maybe").is_err());
     assert!(app.apply_nanodoc_result(id, &result()));
     app.set_option("nanodoc-overlay", "on").unwrap();
@@ -745,11 +745,12 @@ fn nanodoc_overlay_is_session_only_and_current_snapshot_gated() {
     assert!(!saved.contains("nanodoc_overlay") && !saved.contains("nanodoc-overlay"));
     let mut restarted = NanoPdfApp::new();
     restarted.restore(&saved);
-    assert!(!restarted.nanodoc_overlay);
+    restarted.create_blank();
+    assert!(!restarted.views[0].nanodoc_overlay);
     app.session.apply(id, Edit::RotatePages { pages: vec![0], degrees: 90 }).unwrap();
     assert!(app.nanodoc_document(id).is_none(), "stale geometry cannot be painted after an edit");
     app.set_nanodoc_settings(NanoDocSettings::default());
-    assert!(!app.nanodoc_overlay, "clearing credentials resets the inspection switch too");
+    assert!(!app.views[0].nanodoc_overlay, "clearing credentials resets the inspection switch too");
 }
 
 #[test]

@@ -72,7 +72,7 @@ impl NanoPdfApp {
         self.open_bytes_with_focus(name, path, bytes, true)
     }
 
-    pub(super) fn open_bytes_with_focus(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>, activate: bool) -> Result<(), String> {
+    pub(crate) fn open_bytes_with_focus(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>, activate: bool) -> Result<(), String> {
         // Images and text files become new, unsaved PDFs (Create a PDF).
         let active = self.active;
         if let Some(r) = self.open_converted(name, &bytes) {
@@ -268,10 +268,15 @@ impl NanoPdfApp {
         self.session.set_reading_colors(id, self.reading_colors);
         let doc = self.session.get(id).ok_or("the document could not be opened")?;
         let pages = doc.info.pages.len();
-        // Acrobat opens straight to the Comments panel when a document has comments.
-        // Read mode opens with the panes closed; the rail still opens them (#932). A right panel
-        // the user closed stays closed (#1590).
         let opening_mode = self.mode_override.unwrap_or(self.default_mode);
+        let mut view = DocView::new(id, &doc.info, self.view_defaults);
+        view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
+        self.views.push(view);
+        if activate {
+            self.active = Some(self.views.len() - 1);
+            self.sync_compare_right_panel();
+        }
+        let Some(doc) = self.session.get(id) else { return Err("the document could not be opened".into()) };
         let initial = doc.initial_view();
         if activate && self.right.is_none() && !self.right_panel_closed && opening_mode != Mode::Read {
             self.right = if !doc.info.annotations.is_empty() {
@@ -283,11 +288,6 @@ impl NanoPdfApp {
             } else {
                 None
             };
-        }
-        let view = DocView::new(id, &doc.info, self.view_defaults);
-        self.views.push(view);
-        if activate {
-            self.active = Some(self.views.len() - 1);
         }
         self.apply_initial_view(self.views.len() - 1, &initial);
         // Where the reader left off wins over the file's own initial view (#1767).
@@ -359,10 +359,10 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn start_nanodoc_parse_attempt(&mut self, id: DocId, force: bool, retrying: bool) {
-        let settings = self.nanodoc_settings.clone();
-        if !settings.is_enabled() {
+        if !self.nanodoc_enabled_for(id) {
             return;
         }
+        let settings = self.nanodoc_settings.clone();
         let Some(source) = self.session.get(id) else { return };
         // Upload only a saved snapshot. The path is a filename hint, never reopened:
         // a changed/deleted file must not produce boxes for another revision.
@@ -428,12 +428,33 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn poll_pending_nanodoc(&mut self, ctx: &egui::Context) {
-        if let Some(receiver) = &self.nanodoc_cache_action {
-            match receiver.try_recv() {
+        if let Some(action) = &self.nanodoc_cache_action {
+            match action.receiver.try_recv() {
                 Ok(result) => {
+                    let target = action.target;
                     self.nanodoc_cache_action = None;
                     match result {
-                        Ok(0) => self.notify_tr("NanoDoc cached results and task receipts cleared"),
+                        Ok(0) => match target {
+                            super::nanodoc::ClearCacheTarget::Document(id) => {
+                                self.nanodoc_cache_sources.remove(&id);
+                                self.notify_tr("Cleared NanoDoc cache for this document. Reopening or reparsing will upload again.");
+                            }
+                            super::nanodoc::ClearCacheTarget::Compare { host_id } => {
+                                if let Some(cmp) = self.compare_for_mut(host_id) {
+                                    cmp.is_nanodoc_cache = false;
+                                }
+                                self.notify_tr("Cleared NanoDoc cache for this comparison. Reopening or recomparing will upload again.");
+                            }
+                            super::nanodoc::ClearCacheTarget::All => {
+                                self.nanodoc_cache_sources.clear();
+                                for sess in &mut self.compare_sessions {
+                                    if let Some(cmp) = &mut sess.state {
+                                        cmp.is_nanodoc_cache = false;
+                                    }
+                                }
+                                self.notify_tr("NanoDoc cached results and task receipts cleared");
+                            }
+                        },
                         Ok(_) => self.notify_tr("NanoDoc cached results and task receipts cleared; busy tasks retained"),
                         Err(error) => self.notify(error),
                     }
@@ -449,9 +470,7 @@ impl NanoPdfApp {
         let pending = std::mem::take(&mut self.pending_nanodoc);
         let mut waiting = Vec::with_capacity(pending.len());
         for job in pending {
-            if !self.nanodoc_settings.is_enabled()
-                || !self.views.iter().any(|view| view.id == job.id)
-                || !self.session.get(job.id).is_some_and(|source| std::sync::Arc::ptr_eq(&source.bytes, &job.bytes))
+            if !self.nanodoc_enabled_for(job.id) || !self.session.get(job.id).is_some_and(|source| std::sync::Arc::ptr_eq(&source.bytes, &job.bytes))
             {
                 continue;
             }
@@ -906,7 +925,15 @@ impl NanoPdfApp {
             return;
         }
         self.remember_view(index);
-        let id = self.views.remove(index).id;
+        let id = self.views[index].id;
+        let affected_hosts: Vec<DocId> = self.compare_sessions.iter().filter(|s| s.involves(id)).map(|s| s.host_id).collect();
+        for host_id in affected_hosts {
+            self.clear_compare_session(host_id);
+        }
+        if self.compare_old == Some(id) {
+            self.compare_old = None;
+        }
+        self.views.remove(index);
         self.nanodoc_layers.remove(&id);
         self.nanodoc_failures.remove(&id);
         #[cfg(not(target_arch = "wasm32"))]
@@ -930,6 +957,7 @@ impl NanoPdfApp {
             Some(a) if a >= self.views.len() => Some(self.views.len() - 1),
             other => other,
         };
+        self.sync_compare_right_panel();
         self.clear_stale_doc_toast();
     }
 

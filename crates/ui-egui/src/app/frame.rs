@@ -98,21 +98,33 @@ impl NanoPdfApp {
         self.combine_thumbs_frame(ctx);
         // Retire hidden documents before admitting the visible document's textures, so the
         // three cache limits apply to the application, regardless of how many tabs are open.
-        // Side by side: the comparison's old file renders alongside the active one.
-        let partner = self.active.and_then(|i| compare_ui::side_by_side(self, i)).map(|(old, _)| old);
+        // Side by side: any visible comparison pane renders alongside the active tab.
+        let visible_slots = self.active.map(|i| compare_ui::visible_compare_slots(self, i)).unwrap_or_default();
         for (i, view) in self.views.iter_mut().enumerate() {
             if Some(i) != self.active
-                && Some(i) != partner
+                && !visible_slots.contains(&crate::canvas::ViewSlot::Tab(i))
                 && let Some(doc) = self.session.get(view.id)
             {
                 view.suspend_rendering(&doc.renderer);
             }
         }
-        for i in self.active.into_iter().chain(partner) {
-            if let Some(view) = self.views.get_mut(i)
+        for i in 0..self.views.len() {
+            if (Some(i) == self.active || visible_slots.contains(&crate::canvas::ViewSlot::Tab(i)))
+                && let Some(view) = self.views.get_mut(i)
                 && let Some(doc) = self.session.get(view.id)
             {
                 view.finish_render_frame(ctx, &doc.info, &doc.renderer);
+            }
+        }
+        for session in &mut self.compare_sessions {
+            if let Some(comp) = session.companion.as_mut()
+                && let Some(doc) = self.session.get(comp.doc_id)
+            {
+                if visible_slots.contains(&crate::canvas::ViewSlot::CompareCompanion(comp.doc_id)) {
+                    comp.view.finish_render_frame(ctx, &doc.info, &doc.renderer);
+                } else {
+                    comp.view.suspend_rendering(&doc.renderer);
+                }
             }
         }
     }

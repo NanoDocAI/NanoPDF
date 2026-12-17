@@ -13,9 +13,12 @@ mod table_rows;
 #[cfg(not(target_arch = "wasm32"))]
 pub use account::{NanoDocAccountSession, NanoDocLoginConfig, NanoDocSavedAccount};
 pub use error::SelectionFailure;
-use geometry::PageTransform;
+pub(crate) use geometry::PageTransform;
 #[cfg(not(target_arch = "wasm32"))]
-pub use nanodoc_client::{CachedParse, IpRegionClient, NanoDocCache, NanoDocLoginMethod, NanoDocSite};
+pub use nanodoc_client::{
+    CachedDiff, CachedParse, DiffCache, DiffError, DiffProgress, DiffStage, IpRegionClient, NanoDocCache, NanoDocLoginMethod, NanoDocSite,
+};
+pub use nanodoc_client::{DiffCategory, DiffFilterGroup, NanoDocDiffData, NanoDocDiffId, NanoDocDiffItem, diff_type_label};
 pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_SESSION_BYTES: usize = 64 * 1024 * 1024;
 
@@ -271,6 +274,85 @@ impl NanoDocJob {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct NanoDocDiffJob {
+    left_bytes: Arc<Vec<u8>>,
+    left_name: String,
+    right_bytes: Arc<Vec<u8>>,
+    right_name: String,
+    settings: NanoDocSettings,
+    auth: Option<Arc<nanodoc_client::NanoDocAuth>>,
+    cache: Option<(DiffCache, String, bool)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NanoDocDiffJob {
+    pub fn with_cache(mut self, cache: DiffCache, scope: String, force: bool) -> Self {
+        self.cache = Some((cache, scope, force));
+        self
+    }
+
+    pub fn with_auth(mut self, auth: Option<Arc<nanodoc_client::NanoDocAuth>>) -> Self {
+        self.auth = auth;
+        self
+    }
+
+    /// Run on a worker thread while the host observes upload/parse/diff/download stages and cancel flags.
+    pub fn run_cached_detailed_with_progress(
+        self,
+        progress: DiffProgress,
+        cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<CachedDiff, DiffError> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let client = if let Some(auth) = self.auth {
+                nanodoc_client::NanoDocClient::new_with_auth(&self.settings.base_url, auth)
+            } else {
+                nanodoc_client::NanoDocClient::new(self.settings.base_url, self.settings.access_token)
+            };
+            let client = client.map_err(|error| DiffError::from_client(DiffStage::Preparing, &error, error.to_string()))?;
+            if let Some((cache, scope, force)) = self.cache {
+                cache.compare_detailed(
+                    &client,
+                    self.left_bytes,
+                    &self.left_name,
+                    self.right_bytes,
+                    &self.right_name,
+                    &scope,
+                    force,
+                    &progress,
+                    cancel.as_deref(),
+                )
+            } else {
+                client
+                    .compare_snapshots_detailed_blocking(
+                        self.left_bytes,
+                        &self.left_name,
+                        self.right_bytes,
+                        &self.right_name,
+                        &progress,
+                        cancel.as_deref(),
+                    )
+                    .map(|download| CachedDiff {
+                        data: Arc::new(download.data),
+                        left_rotations: download.left_rotations,
+                        right_rotations: download.right_rotations,
+                        source: "uploaded",
+                        warning: None,
+                    })
+                    .map_err(|error| DiffError::from_client(progress.stage(), &error, error.to_string()))
+            }
+        }))
+        .unwrap_or_else(|_| {
+            Err(DiffError {
+                stage: DiffStage::Preparing,
+                kind: nanodoc_client::ParseErrorKind::WorkerPanicked,
+                message: "NanoDoc diff worker failed".into(),
+            })
+        })
+    }
+}
+
 impl Session {
     /// Explicit opt-in only. Upload the opened, saved snapshot, not a re-read disk path.
     #[cfg(not(target_arch = "wasm32"))]
@@ -286,6 +368,33 @@ impl Session {
             return Err("NanoDoc block copying is unavailable for encrypted or dynamic XFA documents; native selection is retained".into());
         }
         Ok(NanoDocJob { bytes: source.bytes.clone(), filename: source.name.clone(), settings, auth: None, cache: None })
+    }
+
+    /// Prepare a cloud comparison job for two saved, copy-permitted, unencrypted PDFs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn nanodoc_diff_job(&self, old: crate::DocId, new: crate::DocId, settings: NanoDocSettings) -> Result<NanoDocDiffJob, String> {
+        if !settings.is_enabled() {
+            return Err("sign in to NanoDoc or configure an OAuth access token first".into());
+        }
+        let left = self.get(old).ok_or("no such document")?;
+        let right = self.get(new).ok_or("no such document")?;
+        left.check_copying().map_err(|error| error.to_string())?;
+        right.check_copying().map_err(|error| error.to_string())?;
+        if left.dirty || right.dirty {
+            return Err("save both documents before sending them to NanoDoc".into());
+        }
+        if left.security_summary().is_some() || right.security_summary().is_some() || left.xfa.is_some() || right.xfa.is_some() {
+            return Err("NanoDoc comparison is unavailable for encrypted or dynamic XFA documents".into());
+        }
+        Ok(NanoDocDiffJob {
+            left_bytes: left.bytes.clone(),
+            left_name: left.name.clone(),
+            right_bytes: right.bytes.clone(),
+            right_name: right.name.clone(),
+            settings,
+            auth: None,
+            cache: None,
+        })
     }
 }
 

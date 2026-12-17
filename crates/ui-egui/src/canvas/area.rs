@@ -115,7 +115,7 @@ pub(super) fn run_button(app: &mut NanoPdfApp, index: usize, name: &str, action:
                     (op, ocg)
                 })
                 .collect();
-            set_layers(app, index, &changes, preserve_rb);
+            set_layers(app, super::ViewSlot::Tab(index), &changes, preserve_rb);
         }
         B::Alert(m) => app.notify(m),
         B::Submit(url) => app.notify_fmt(
@@ -132,10 +132,12 @@ pub(super) fn run_button(app: &mut NanoPdfApp, index: usize, name: &str, action:
 
 /// Run a set-layer-visibility action from a button or link. It changes what is shown, as the
 /// Layers panel does (which follows), not the document.
-pub(super) fn set_layers(app: &mut NanoPdfApp, index: usize, changes: &[(LayerOp, (u32, u16))], preserve_rb: bool) {
-    let id = app.views[index].id;
-    if app.session.set_layer_state(id, changes, preserve_rb) {
-        app.views[index].invalidate_content();
+pub(super) fn set_layers(app: &mut NanoPdfApp, slot: super::ViewSlot, changes: &[(LayerOp, (u32, u16))], preserve_rb: bool) {
+    let Some(id) = app.view(slot).map(|v| v.id) else { return };
+    if app.session.set_layer_state(id, changes, preserve_rb)
+        && let Some(view) = app.view_mut(slot)
+    {
+        view.invalidate_content();
     }
 }
 

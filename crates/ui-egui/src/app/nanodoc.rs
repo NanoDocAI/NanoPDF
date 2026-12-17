@@ -10,6 +10,20 @@ pub(crate) enum NanoDocFailureStage {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClearCacheTarget {
+    Document(DocId),
+    Compare { host_id: DocId },
+    All,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PendingNanoDocCacheClear {
+    pub(crate) target: ClearCacheTarget,
+    pub(crate) receiver: std::sync::mpsc::Receiver<Result<usize, String>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl From<nanodoc_client::ParseStage> for NanoDocFailureStage {
     fn from(stage: nanodoc_client::ParseStage) -> Self {
         match stage {
@@ -73,7 +87,7 @@ impl NanoDocFailureKind {
                 NanoDocFailureStage::Downloading => Self::UnusableResult(None),
                 _ => Self::Stage(remote_stage),
             },
-            ParseErrorKind::WorkerPanicked => Self::Stopped,
+            ParseErrorKind::WorkerPanicked | ParseErrorKind::Cancelled => Self::Stopped,
             ParseErrorKind::Cache | ParseErrorKind::Configuration(_) | ParseErrorKind::Io | ParseErrorKind::Runtime => Self::Stage(stage),
         }
     }
@@ -194,8 +208,12 @@ impl NanoDocFailureKind {
 }
 
 impl NanoPdfApp {
+    pub(crate) fn nanodoc_enabled_for(&self, id: DocId) -> bool {
+        self.nanodoc_settings.is_enabled() && self.views.iter().any(|view| view.id == id && view.nanodoc_enabled)
+    }
+
     pub(crate) fn nanodoc_failure(&self, id: DocId) -> Option<&NanoDocFailureKind> {
-        if !self.nanodoc_settings.is_enabled() {
+        if !self.nanodoc_enabled_for(id) {
             return None;
         }
         let failure = self.nanodoc_failures.get(&id)?;
@@ -210,7 +228,7 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn nanodoc_reparse_needed(&self, id: DocId) -> bool {
-        if !self.nanodoc_settings.is_enabled() {
+        if !self.nanodoc_enabled_for(id) {
             return false;
         }
         let Some(bytes) = self.nanodoc_reparse_needed.get(&id).and_then(std::sync::Weak::upgrade) else {
@@ -244,10 +262,10 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reparse_nanodoc_current_file(&mut self) -> Result<(), String> {
-        if !self.nanodoc_settings.is_enabled() {
+        let (_, id) = self.active_ids().ok_or_else(|| tl!("Open a PDF first.").to_owned())?;
+        if !self.nanodoc_enabled_for(id) {
             return Err(tl!("Enable NanoDoc enhancement first.").to_owned());
         }
-        let (_, id) = self.active_ids().ok_or_else(|| tl!("Open a PDF first.").to_owned())?;
         let source = self.session.get(id).ok_or_else(|| tl!("The current PDF is unavailable.").to_owned())?;
         if source.dirty {
             return Err(tl!("Save the current file before reparsing with NanoDoc.").to_owned());
@@ -258,20 +276,55 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_nanodoc_cache_directory(&mut self, directory: std::path::PathBuf) {
+        self.nanodoc_diff_cache = nanopdf_engine::nanodoc::DiffCache::persistent(directory.join("diff"));
         self.nanodoc_cache = nanodoc_client::NanoDocCache::persistent(directory);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn clear_nanodoc_cache(&mut self) {
+    pub(crate) fn clear_nanodoc_cache_for(&mut self, target: ClearCacheTarget) {
         if self.nanodoc_cache_action.is_some() {
             return;
         }
+        let (base_url, scope) = self
+            .nanodoc_account_ui
+            .account
+            .as_ref()
+            .filter(|account| account.signed_in())
+            .map(|account| (account.compare_settings().base_url, account.cache_scope().to_owned()))
+            .unwrap_or_else(|| {
+                (self.nanodoc_settings.base_url.clone(), nanodoc_client::NanoDocCache::credential_scope(&self.nanodoc_settings.access_token))
+            });
+        let has_scope = !scope.is_empty();
         let cache = self.nanodoc_cache.clone();
+        let diff_cache = self.nanodoc_diff_cache.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
+        let doc_bytes = match target {
+            ClearCacheTarget::Document(id) if has_scope => self.session.get(id).map(|doc| doc.bytes.clone()),
+            _ => None,
+        };
+        let compare_bytes = match target {
+            ClearCacheTarget::Compare { host_id } if has_scope => self.compare_session_for_host(host_id).and_then(|sess| {
+                let (old_id, new_id) = sess.state.as_ref().map_or((sess.old_id, sess.new_id), |c| (c.old, c.new));
+                Some((self.session.get(old_id)?.bytes.clone(), self.session.get(new_id)?.bytes.clone()))
+            }),
+            _ => None,
+        };
+        let actual_target = match target {
+            ClearCacheTarget::Document(_) if doc_bytes.is_some() => target,
+            ClearCacheTarget::Compare { .. } if compare_bytes.is_some() => target,
+            _ => ClearCacheTarget::All,
+        };
         match std::thread::Builder::new().name("nanodoc-cache-clear".into()).spawn(move || {
-            let _ = sender.send(cache.clear());
+            let res = if let Some(bytes) = doc_bytes {
+                cache.clear_entry(&base_url, &bytes, &scope)
+            } else if let Some((old_bytes, new_bytes)) = compare_bytes {
+                diff_cache.clear_entry(&base_url, &old_bytes, &new_bytes, &scope)
+            } else {
+                cache.clear().and_then(|busy| Ok(busy.saturating_add(diff_cache.clear()?)))
+            };
+            let _ = sender.send(res);
         }) {
-            Ok(_) => self.nanodoc_cache_action = Some(receiver),
+            Ok(_) => self.nanodoc_cache_action = Some(PendingNanoDocCacheClear { target: actual_target, receiver }),
             Err(_) => self.notify_tr("NanoDoc cache cleanup could not start"),
         }
     }
@@ -287,7 +340,16 @@ impl NanoPdfApp {
     }
 
     pub fn nanodoc_enhancement_mode(&self) -> nanodoc_client::EnhancementMode {
-        self.nanodoc_settings.enhancement_mode()
+        match self.active_ids() {
+            Some((_, id)) => {
+                if self.nanodoc_enabled_for(id) {
+                    nanodoc_client::EnhancementMode::Enabled
+                } else {
+                    nanodoc_client::EnhancementMode::Disabled
+                }
+            }
+            None => self.nanodoc_settings.enhancement_mode(),
+        }
     }
 
     /// Credentials enter this in-memory setting from the account gate or a headless host. The
@@ -300,8 +362,8 @@ impl NanoPdfApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.nanodoc_account_ui.cancel_login();
+        let enabled = settings.is_enabled();
         self.nanodoc_settings = settings;
-        self.nanodoc_overlay = false;
         self.nanodoc_layers.clear();
         self.nanodoc_failures.clear();
         self.document_copy = None;
@@ -310,7 +372,14 @@ impl NanoPdfApp {
             self.toast_doc = None;
         }
         for view in &mut self.views {
+            view.nanodoc_enabled = self.nanodoc_auto_enable && enabled;
+            view.nanodoc_overlay = false;
             view.clear_nanodoc_view();
+        }
+        for session in &mut self.compare_sessions {
+            if let Some(companion) = &mut session.companion {
+                companion.view.clear_nanodoc_view();
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -323,6 +392,34 @@ impl NanoPdfApp {
                     self.start_nanodoc_parse(id, &path);
                 }
             }
+        }
+        if self.nanodoc_signed_in_for_compare() {
+            let pairs: Vec<_> = self
+                .compare_sessions
+                .iter()
+                .filter_map(|s| {
+                    let c = s.state.as_ref()?;
+                    match &c.outcome {
+                        nanopdf_engine::compare::CompareOutcome::NanoDoc(nd) => {
+                            Some((c.old, c.new, nd.left_view_rotations.clone(), nd.right_view_rotations.clone()))
+                        }
+                        nanopdf_engine::compare::CompareOutcome::Local { .. } => None,
+                    }
+                })
+                .collect();
+            for (old, new, left_rots, right_rots) in pairs {
+                for (doc_id, rots) in [(old, left_rots), (new, right_rots)] {
+                    if !rots.is_empty()
+                        && self.nanodoc_document(doc_id).is_none()
+                        && let Some(slot) = self.view_slot_for(doc_id)
+                        && let Some(view) = self.view_mut(slot)
+                    {
+                        view.set_nanodoc_rotations(rots);
+                    }
+                }
+            }
+        } else {
+            self.fallback_compare_after_nanodoc_sign_out();
         }
     }
 
@@ -354,7 +451,7 @@ impl NanoPdfApp {
         id: DocId,
         result: &nanodoc_client::ParseResult,
     ) -> Result<(), Option<nanopdf_engine::nanodoc::SelectionFailure>> {
-        if !self.nanodoc_settings.is_enabled() {
+        if !self.nanodoc_enabled_for(id) {
             return Err(None);
         }
         let Some(source) = self.session.get(id) else { return Err(None) };
@@ -419,7 +516,7 @@ impl NanoPdfApp {
     }
 
     pub(crate) fn nanodoc_document(&self, id: DocId) -> Option<&std::sync::Arc<nanopdf_engine::nanodoc::NanoDocSelection>> {
-        if !self.nanodoc_settings.is_enabled() {
+        if !self.nanodoc_enabled_for(id) {
             return None;
         }
         let layer = self.nanodoc_layers.get(&id)?;
@@ -427,9 +524,14 @@ impl NanoPdfApp {
         layer.is_current(source).then_some(layer)
     }
 
+    #[cfg(test)]
     pub(crate) fn copy_nanodoc_element(&mut self, view: usize, element: usize, ctx: &egui::Context) -> bool {
+        self.copy_nanodoc_element_slot(crate::canvas::ViewSlot::Tab(view), element, ctx)
+    }
+
+    pub(crate) fn copy_nanodoc_element_slot(&mut self, slot: crate::canvas::ViewSlot, element: usize, ctx: &egui::Context) -> bool {
         self.document_copy = None;
-        let Some(id) = self.views.get(view).map(|view| view.id) else { return false };
+        let Some(id) = self.view(slot).map(|view| view.id) else { return false };
         if !self.may_copy(id) {
             return false;
         }
@@ -446,13 +548,18 @@ impl NanoPdfApp {
     }
 
     /// Block copying supplements native selection on every page.
-    pub(crate) fn nanodoc_selection_bar(&mut self, index: usize, ui: &mut egui::Ui) {
+    pub(crate) fn nanodoc_selection_bar_slot(&mut self, slot: crate::canvas::ViewSlot, ui: &mut egui::Ui) {
         self.hide_nanodoc_layout_while_editing();
-        if self.full_screen {
+        if self.full_screen
+            || crate::compare_ui::is_side_by_side_half_slot(self, slot)
+            || matches!(slot, crate::canvas::ViewSlot::CompareCompanion(_))
+        {
             return;
         }
+        let crate::canvas::ViewSlot::Tab(index) = slot else { return };
         let Some(view) = self.views.get(index) else { return };
-        let (id, page) = (view.id, view.current);
+        let (id, page, mut overlay) = (view.id, view.current, view.nanodoc_overlay);
+        let enabled = self.nanodoc_enabled_for(id);
         let layer = self.nanodoc_document(id);
         let blocks = layer.map_or(0, |layer| layer.layout_regions(page).len());
         let enhanced = blocks > 0;
@@ -466,7 +573,7 @@ impl NanoPdfApp {
         #[cfg(target_arch = "wasm32")]
         let processing: Option<&str> = None;
         #[cfg(not(target_arch = "wasm32"))]
-        let changed_hint = if !enhanced && processing.is_none() && self.nanodoc_settings.is_enabled() && self.nanodoc_account_ui.signed_in() {
+        let changed_hint = if !enhanced && processing.is_none() && enabled && self.nanodoc_account_ui.signed_in() {
             if self.has_unsaved_work(index) && self.session.get(id).is_some_and(|doc| doc.security_summary().is_none() && doc.xfa.is_none()) {
                 Some(tl!("File content changed; save, then right-click NanoDoc to reparse"))
             } else if self.nanodoc_reparse_needed(id) {
@@ -497,8 +604,11 @@ impl NanoPdfApp {
                 } else if let Some(hint) = changed_hint {
                     ui.label(hint);
                 }
-                if self.nanodoc_settings.is_enabled() {
-                    ui.add_enabled(blocks > 0, crate::widgets::checkbox(&mut self.nanodoc_overlay, tl!("Show NanoDoc layout blocks")));
+                if enabled
+                    && ui.add_enabled(blocks > 0, crate::widgets::checkbox(&mut overlay, tl!("Show NanoDoc layout blocks"))).changed()
+                    && let Some(view) = self.views.get_mut(index)
+                {
+                    view.nanodoc_overlay = overlay;
                 }
             });
         });
@@ -511,8 +621,14 @@ impl NanoPdfApp {
         let editing = self.mode == crate::Mode::Edit
             || self.left_open && self.left == crate::LeftPanel::Tool("edit")
             || matches!(self.quick_tool, crate::QuickTool::EditText | crate::QuickTool::AddText);
-        if self.nanodoc_overlay && editing {
-            self.nanodoc_overlay = false;
+        if !editing {
+            return;
+        }
+        let Some((index, _)) = self.active_ids() else { return };
+        if let Some(view) = self.views.get_mut(index)
+            && view.nanodoc_overlay
+        {
+            view.nanodoc_overlay = false;
             self.notify_tr("NanoDoc layout blocks were hidden for PDF editing.");
         }
     }
