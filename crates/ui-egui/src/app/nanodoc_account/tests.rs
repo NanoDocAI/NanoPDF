@@ -1253,3 +1253,52 @@ fn preferences_nanodoc_auto_enable_and_clear_all_cache_work_end_to_end() {
     assert_eq!(h.get_by_label("NanoDoc page enhancement").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     h.state_mut().pending_nanodoc.clear();
 }
+
+#[test]
+fn compare_while_signed_out_prompts_login_and_runs_nanodoc_after_signin() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let s = nanopdf_engine::Session::new();
+    let v1 = s.create_from_text("t", "Baseline clause one").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "Revised clause two").unwrap().to_vec();
+
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_| {
+        let mut app = test_app();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("v1.pdf", None, v1.clone()).unwrap();
+        app.open_bytes("v2.pdf", None, v2.clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+
+    assert!(h.state_mut().execute("doc.compare"));
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
+    h.run_steps(3);
+
+    // Signed-out compare opens the workspace and automatically prompts NanoDoc login.
+    assert!(h.state().nanodoc_login_open());
+    h.get_by_label("Sign in to NanoDoc");
+    assert!(h.state().compare_draft.pending_login_enable);
+    assert!(h.state().active_compare_session().is_some_and(|sess| sess.pending_login_enable));
+
+    // Completing sign-in closes the login modal and automatically starts NanoDoc comparison.
+    let (sender, receiver) = mpsc::channel();
+    {
+        let app = h.state_mut();
+        app.nanodoc_account_ui.cancel.store(true, Ordering::Relaxed);
+        app.nanodoc_account_ui.cancel = Arc::new(AtomicBool::new(false));
+        app.nanodoc_account_ui.receiver = Some(receiver);
+    }
+    sender.send(LoginEvent::SignedIn(Box::new(NanoDocAccountSession::from_saved(saved_account(true)).unwrap()))).unwrap();
+    h.run_steps(3);
+
+    assert!(!h.state().nanodoc_login_open());
+    assert!(h.state().nanodoc_account_ui.signed_in());
+    assert!(h.state().compare_draft.nanodoc_enabled);
+    let sess = h.state_mut().active_compare_session_mut().expect("active compare session");
+    assert!(sess.nanodoc_enabled);
+    assert!(!sess.pending_login_enable);
+    let pending = sess.pending.take().expect("NanoDoc compare started automatically after sign-in");
+    pending.cancel.store(true, Ordering::Relaxed);
+}

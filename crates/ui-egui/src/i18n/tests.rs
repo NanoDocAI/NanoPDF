@@ -1253,6 +1253,8 @@ fn chinese_catalogs_cover_nanodoc_and_copy_prompts() {
             "NanoDoc: invalid document",
             "NanoDoc: encrypted document",
             "NanoDoc: upload limit reached",
+            "NanoDoc Document Compare",
+            "Highlight differences between two documents",
         ] {
             let translated = tr(lang, source);
             assert_ne!(translated, source, "{code}: untranslated {source:?}");

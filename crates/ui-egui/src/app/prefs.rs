@@ -154,6 +154,8 @@ impl NanoPdfApp {
         v["organize_zoom"] = serde_json::json!(self.organize_zoom);
         // Canonical names survive changes to the order of PAPERS and do not depend on UI language.
         v["print_paper"] = serde_json::json!(nanopdf_engine::print::PAPERS.get(self.print_draft.paper).map(|(name, _)| *name));
+        v["recent_compares"] = serde_json::json!(self.recent_compares.iter().take(self.recent_limit).collect::<Vec<_>>());
+        v["recent_timestamps"] = serde_json::json!(self.recent_timestamps);
         v.to_string()
     }
 
@@ -183,17 +185,34 @@ impl NanoPdfApp {
         if let Some(zoom) = v["organize_zoom"].as_f64().map(|z| z as f32).filter(|z| z.is_finite()) {
             self.organize_zoom = zoom.clamp(*canvas::GRID_ZOOM_RANGE.start(), *canvas::GRID_ZOOM_RANGE.end());
         }
+        let mut unchecked_paths = Vec::new();
         if let Ok(r) = serde_json::from_value::<Vec<RecentFile>>(v["recent"].clone()) {
             // Entries whose files are gone leave once the window is up: asking here could block
             // startup on a mount that has stopped answering (#5682).
-            self.recent_check.restored(r.iter().map(|f| f.path.clone()).collect());
+            unchecked_paths.extend(r.iter().map(|f| f.path.clone()));
             self.recent = r;
         }
+        if let Ok(compares) = serde_json::from_value::<Vec<RecentCompare>>(v["recent_compares"].clone()) {
+            for c in &compares {
+                unchecked_paths.push(c.old_path.clone());
+                unchecked_paths.push(c.new_path.clone());
+            }
+            self.recent_compares = compares;
+        }
+        if let Ok(timestamps) = serde_json::from_value::<std::collections::HashMap<String, i64>>(v["recent_timestamps"].clone()) {
+            let max_file_ts = timestamps.values().copied().max().unwrap_or(0);
+            self.recent_clock = self.recent_clock.max(max_file_ts);
+            self.recent_timestamps = timestamps;
+        }
+        let max_cmp_ts = self.recent_compares.iter().map(|c| c.timestamp_ms).max().unwrap_or(0);
+        self.recent_clock = self.recent_clock.max(max_cmp_ts);
+        self.recent_check.restored(unchecked_paths);
         // Nonsense keeps the limit it had; settings from before the limit have none.
         if let Some(limit) = v["recent_limit"].as_u64() {
             self.recent_limit = usize::try_from(limit).map_or(crate::RECENT_FILES_MAX, |n| n.min(crate::RECENT_FILES_MAX));
         }
         self.recent.truncate(self.recent_limit);
+        self.recent_compares.truncate(self.recent_limit);
         self.restore_layout_prefs(&v);
         self.restore_behavior_prefs(&v);
         self.restore_view_prefs(&v);

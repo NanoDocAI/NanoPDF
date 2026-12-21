@@ -131,11 +131,6 @@ pub struct CompareState {
     pub split_ratio: f32,
     /// Optional synchronised scrolling between left and right halves (off by default to match web).
     pub sync_scroll: bool,
-    /// Zoom/fit state remembered for `Side by side` vs `New file only` so `New file only` zoom does
-    /// not alter `Side by side`.
-    pub side_by_side_old_zoom: Option<(crate::canvas::Fit, f32)>,
-    pub side_by_side_zoom: Option<(crate::canvas::Fit, f32)>,
-    pub new_file_only_zoom: Option<(crate::canvas::Fit, f32)>,
     /// Pre-compare single-file `(Fit, zoom)` captured on entry so entering comparison can
     /// start cleanly at `Fit::Width` and restore single-file zooms on `Exit compare`.
     pub pre_compare_old_zoom: Option<(crate::canvas::Fit, f32)>,
@@ -207,18 +202,15 @@ pub(crate) struct ComparePanelCtx<'a> {
 }
 
 impl CompareState {
-    pub fn new(old: DocId, new: DocId, outcome: CompareOutcome, side_by_side: bool, is_nanodoc_cache: bool) -> Self {
+    pub fn new(old: DocId, new: DocId, outcome: CompareOutcome, _side_by_side: bool, is_nanodoc_cache: bool) -> Self {
         Self {
             old,
             new,
             outcome,
             selected: None,
-            side_by_side,
+            side_by_side: true,
             split_ratio: 0.5,
             sync_scroll: false,
-            side_by_side_old_zoom: None,
-            side_by_side_zoom: None,
-            new_file_only_zoom: None,
             pre_compare_old_zoom: None,
             pre_compare_new_zoom: None,
             anchor_jump_frames: 0,
@@ -295,12 +287,10 @@ impl CompareState {
 pub enum PanelAction {
     Select(usize),
     SelectFromRail(usize),
-    Mark,
     Report,
     Recompare,
     Clear,
     FocusHost,
-    SideBySide(bool),
     SyncScroll(bool),
     Show { text: bool, visual: bool },
     FilterTypes(Option<Vec<String>>),
@@ -579,7 +569,6 @@ impl NanoPdfApp {
         let new_slot = self.view_slot_for(new);
         match a {
             PanelAction::Select(i) | PanelAction::SelectFromRail(i) => self.compare_select(host_id, i, old, new, old_slot, new_slot),
-            PanelAction::SideBySide(on) => self.compare_side_by_side(host_id, on, old_slot, new_slot),
             PanelAction::SyncScroll(on) => {
                 let old_scroll = old_slot.and_then(|os| self.view(os)).map_or(egui::Vec2::ZERO, |v| v.last_scroll);
                 let new_scroll = new_slot.and_then(|ns| self.view(ns)).map_or(egui::Vec2::ZERO, |v| v.last_scroll);
@@ -617,7 +606,6 @@ impl NanoPdfApp {
                 }
                 self.shade_compare_for(host_id);
             }
-            PanelAction::Mark => self.compare_mark(host_id, old, new, new_slot),
             PanelAction::Report => {
                 let Some(s) = self.compare_for(host_id) else { return };
                 let res = match &s.outcome {
@@ -642,7 +630,13 @@ impl NanoPdfApp {
                     self.active = Some(hi);
                 }
             }
-            PanelAction::Clear => self.clear_compare_session(host_id),
+            PanelAction::Clear => {
+                if let Some(host_idx) = self.views.iter().position(|v| v.id == host_id) {
+                    self.request_close_tab(host_idx);
+                } else {
+                    self.clear_compare_session(host_id);
+                }
+            }
         }
     }
 
@@ -695,103 +689,6 @@ impl NanoPdfApp {
             } else {
                 view.flash = None;
             }
-        }
-    }
-
-    fn compare_side_by_side(
-        &mut self,
-        host_id: DocId,
-        on: bool,
-        old_slot: Option<crate::canvas::ViewSlot>,
-        new_slot: Option<crate::canvas::ViewSlot>,
-    ) {
-        if self.compare_for(host_id).is_none_or(|s| s.side_by_side == on) {
-            return;
-        }
-        let cur_view = new_slot.and_then(|ns| self.view(ns)).map(|v| (v.fit, v.zoom));
-        let old_cur = old_slot.and_then(|os| self.view(os)).map(|v| (v.fit, v.zoom));
-        let Some(s) = self.compare_for_mut(host_id) else { return };
-        if on {
-            if let Some(cv) = cur_view {
-                s.new_file_only_zoom = Some(cv);
-            }
-            let (target_fit, target_zoom) = s.side_by_side_zoom.unwrap_or((crate::canvas::Fit::Width, 1.0));
-            let (old_fit, old_zoom) = s.side_by_side_old_zoom.unwrap_or((crate::canvas::Fit::Width, 1.0));
-            s.side_by_side = true;
-            s.leader = 1;
-            if let Some(ns) = new_slot
-                && let Some(nv) = self.view_mut(ns)
-            {
-                restore_view_zoom(nv, target_fit, target_zoom);
-            }
-            if let Some(os) = old_slot
-                && let Some(ov) = self.view_mut(os)
-            {
-                restore_view_zoom(ov, old_fit, old_zoom);
-            }
-            if let (Some(os), Some(ns)) = (old_slot, new_slot) {
-                let old_zoom = self.view(os).map(|ov| (ov.fit, ov.zoom));
-                let new_zoom = self.view(ns).map(|nv| (nv.fit, nv.zoom));
-                if let (Some(oz), Some(nz), Some(s)) = (old_zoom, new_zoom, self.compare_for_mut(host_id)) {
-                    s.prev_zoom = [oz, nz];
-                }
-            }
-        } else {
-            if let Some(cv) = cur_view {
-                s.side_by_side_zoom = Some(cv);
-            }
-            s.side_by_side_old_zoom = old_cur;
-            let next_nf = s.new_file_only_zoom;
-            s.side_by_side = false;
-            s.leader = 1;
-            s.leader_anim.clear();
-            if let Some((target_fit, target_zoom)) = next_nf
-                && let Some(ns) = new_slot
-                && let Some(nv) = self.view_mut(ns)
-            {
-                restore_view_zoom(nv, target_fit, target_zoom);
-            }
-        }
-    }
-
-    fn compare_mark(&mut self, host_id: DocId, old: DocId, new: DocId, new_slot: Option<crate::canvas::ViewSlot>) {
-        let Some(s) = self.compare_for(host_id) else { return };
-        let res = match &s.outcome {
-            CompareOutcome::Local { .. } => self.session.mark_differences(old, new),
-            CompareOutcome::NanoDoc(nd) => {
-                let nd = nd.clone();
-                self.session.mark_nanodoc_differences(new, &nd, rail::is_zh())
-            }
-        };
-        match res {
-            Ok(n) => {
-                if let Some(d) = self.session.get(new) {
-                    let info = d.info.clone();
-                    let new_gen = d.edit_generation();
-                    if let Some(cmp) = self.compare_for_mut(host_id) {
-                        cmp.new_generation = new_gen;
-                    }
-                    let promoted = self
-                        .compare_session_for_host_mut(host_id)
-                        .and_then(|sess| sess.companion.as_ref().is_some_and(|c| c.doc_id == new).then(|| sess.companion.take()).flatten());
-                    if let Some(mut comp) = promoted {
-                        comp.view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
-                        comp.view.document_changed(&info);
-                        self.views.push(comp.view);
-                    } else if let Some(ns) = new_slot
-                        && let Some(nv) = self.view_mut(ns)
-                    {
-                        nv.document_changed(&info);
-                    }
-                }
-                self.shade_compare_for(host_id);
-                self.notify(if n == 1 {
-                    tl!("Added 1 comment").to_string()
-                } else {
-                    crate::i18n::fmt(tl!("Added {n} comments"), &[("n", &n.to_string())])
-                });
-            }
-            Err(e) => self.notify_error(e),
         }
     }
 

@@ -476,7 +476,7 @@ fn draw_compare_topbar(app: &mut NanoPdfApp, ui: &mut egui::Ui, t: &Tokens) -> O
 
     egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.horizontal(|ui| {
-            super::dialog::nanodoc_compare_switch(ui, app, t, true);
+            super::dialog::nanodoc_compare_switch(ui, app, t);
             ui.separator();
 
             let is_nanodoc = app.active_compare().is_some_and(|s| matches!(s.outcome, CompareOutcome::NanoDoc(_)));
@@ -519,15 +519,8 @@ fn draw_compare_topbar(app: &mut NanoPdfApp, ui: &mut egui::Ui, t: &Tokens) -> O
                 // When the right Compare drawer is closed, keep the primary actions reachable in the top bar
                 // without duplicating identical button labels while the drawer is open.
                 if !drawer_open {
-                    let side_by_side = app.active_compare().is_some_and(|s| s.side_by_side);
-                    if ui.button(if side_by_side { tl!("New file only") } else { tl!("Side by side") }).clicked() {
-                        pending_action = Some(PanelAction::SideBySide(!side_by_side));
-                    }
                     if ui.button(tl!("Report…")).clicked() {
                         pending_action = Some(PanelAction::Report);
-                    }
-                    if ui.button(tl!("Mark as comments")).clicked() {
-                        pending_action = Some(PanelAction::Mark);
                     }
                     if ui.button(tl!("Recompare")).clicked() {
                         pending_action = Some(PanelAction::Recompare);
@@ -705,9 +698,8 @@ fn sync_compare_zoom(app: &mut NanoPdfApp, old: crate::canvas::ViewSlot, new: cr
     }
 }
 
-/// Draw the comparison workspace: topbar always when a comparison is active (both `Side by side`
-/// and `New file only`), dual-pane view with a draggable 1px divider for Local mode, or the
-/// 80px diff rail + leader lines for NanoDoc mode.
+/// Draw the comparison workspace: topbar always when a comparison is active, dual-pane view
+/// with a draggable 1px divider for Local mode, or the 80px diff rail + leader lines for NanoDoc mode.
 pub(crate) fn compare_area(app: &mut NanoPdfApp, ws: super::CompareWorkspace, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let Some(host_index) = app.active else { return };
@@ -727,24 +719,8 @@ pub(crate) fn compare_area(app: &mut NanoPdfApp, ws: super::CompareWorkspace, ui
         draw_nanodoc_filter_popover(ui.ctx(), app, filter_anchor, &t);
     }
 
-    // In `New file only`, pending first-run cloud compare, or if the left pane is unavailable, draw the single canvas.
-    let Some(old) = ws.left.filter(|_| app.active_compare().is_some_and(|c| c.side_by_side)) else {
-        if matches!(ws.right, crate::canvas::ViewSlot::CompareCompanion(_))
-            && let Some(name) = app.view(ws.right).and_then(|v| app.session.get(v.id)).map(|d| d.name.clone())
-        {
-            let caption_h = 24.0;
-            let (caption, _) = ui.allocate_exact_size(vec2(ui.available_width(), caption_h), egui::Sense::hover());
-            ui.painter().rect_filled(caption, 0.0, t.panel);
-            ui.painter().hline(caption.x_range(), caption.bottom(), Stroke::new(1.0, t.border));
-            let label = crate::i18n::fmt(tl!("New file: {name}"), &[("name", &name)]);
-            ui.painter().text(
-                pos2(caption.min.x + 10.0, caption.center().y),
-                egui::Align2::LEFT_CENTER,
-                label,
-                egui::FontId::proportional(12.0),
-                t.text_muted,
-            );
-        }
+    // While a first-run cloud compare is pending or if the left pane is unavailable, draw the single canvas.
+    let Some(old) = ws.left else {
         crate::canvas::document_area_slot(app, ws.right, ui);
         return;
     };

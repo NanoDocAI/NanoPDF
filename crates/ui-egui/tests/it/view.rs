@@ -243,6 +243,7 @@ fn page_gaps_comparison_harness() -> Harness<'static, NanoPdfApp> {
         app.set_option("zoom", "50").unwrap();
         app.compare_old = Some(app.views[0].id);
         app.run_compare();
+        app.cancel_nanodoc_login();
         app
     });
     h.run_steps(4);

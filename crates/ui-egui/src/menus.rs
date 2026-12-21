@@ -475,7 +475,7 @@ impl NanoPdfApp {
             || match command.id.as_str() {
                 NO_RECENT => false,
                 "file.open_recent" => index.is_none_or(|i| i < self.recent.len()),
-                "file.clear_recent" => !self.recent.is_empty(),
+                "file.clear_recent" => !self.recent.is_empty() || !self.recent_compares.is_empty(),
                 DOCUMENT => index.is_some_and(|i| i < self.views.len()),
                 // macOS ⌘W closes the window when no document is open (#869).
                 "file.close" if !has_doc && crate::commands::mac_shortcuts(ctx) && !cfg!(target_arch = "wasm32") => true,

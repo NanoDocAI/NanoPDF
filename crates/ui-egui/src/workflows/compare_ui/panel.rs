@@ -117,23 +117,11 @@ pub(crate) fn panel(ui: &mut egui::Ui, t: &Tokens, state: &mut Option<CompareSta
         ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(notice).small());
         ui.add_space(4.0);
     }
-    ui.horizontal(|ui| {
-        if widgets::pill_button(ui, tl!("Side by side"), s.side_by_side).clicked() {
-            action = Some(PanelAction::SideBySide(true));
-        }
-        if widgets::pill_button(ui, tl!("New file only"), !s.side_by_side).clicked() {
-            action = Some(PanelAction::SideBySide(false));
-        }
-    });
-    ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let recompare_clicked =
             if freshness.stale { widgets::pill_button(ui, tl!("Recompare"), true).clicked() } else { ui.button(tl!("Recompare")).clicked() };
         if recompare_clicked {
             action = Some(PanelAction::Recompare);
-        }
-        if ui.button(tl!("Mark as comments")).clicked() {
-            action = Some(PanelAction::Mark);
         }
         if ui.button(tl!("Report…")).clicked() {
             action = Some(PanelAction::Report);

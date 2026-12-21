@@ -95,6 +95,7 @@ impl NanoPdfApp {
     /// Open the Compare Files dialog, resetting stale file selections from an earlier comparison
     /// when the user invokes compare from a different document.
     pub(crate) fn open_compare_dialog(&mut self) {
+        self.compare_draft.nanodoc_enabled = true;
         if let Some((_, active_id)) = self.active_ids() {
             let had_draft = self.compare_draft.old.is_some() || self.compare_draft.new.is_some();
             let active_in_draft = self.compare_source_matches_doc(self.compare_draft.old.as_ref(), active_id)
@@ -163,10 +164,19 @@ fn browse_pdf(app: &mut NanoPdfApp, is_old: bool) {
     }
 }
 
-pub(crate) fn nanodoc_compare_switch(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens, compact: bool) {
+/// Non-interactive, always-lit NanoDoc badge used as the feature introduction in the Compare Files dialog.
+fn nanodoc_intro_badge(ui: &mut egui::Ui, t: &Tokens) {
+    let size = 32.0;
+    let icon_size = 22.0;
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    ui.painter().rect_filled(rect, t.radius, t.accent_soft);
+    ui.painter().rect_stroke(rect.shrink(0.5), t.radius, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+    crate::brand::image(icon_size).paint_at(ui, egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(icon_size)));
+}
+
+pub(crate) fn nanodoc_compare_switch(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens) {
     let signed_in = app.nanodoc_signed_in_for_compare();
-    let enabled =
-        signed_in && if compact { app.active_compare_session().is_some_and(|s| s.nanodoc_enabled) } else { app.compare_draft.nanodoc_enabled };
+    let enabled = signed_in && app.active_compare_session().is_some_and(|s| s.nanodoc_enabled);
     let tip = if !signed_in {
         tl!("NanoDoc: sign in for cloud semantic comparison")
     } else if enabled {
@@ -175,8 +185,8 @@ pub(crate) fn nanodoc_compare_switch(ui: &mut egui::Ui, app: &mut NanoPdfApp, t:
         tl!("NanoDoc cloud comparison is off (click to enable)")
     };
 
-    let size = if compact { 26.0 } else { 32.0 };
-    let icon_size = if compact { 18.0 } else { 22.0 };
+    let size = 26.0;
+    let icon_size = 18.0;
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
     let press = theme::Press::track(ui, &response);
     press.wash(ui, rect, t.radius, enabled);
@@ -195,7 +205,7 @@ pub(crate) fn nanodoc_compare_switch(ui: &mut egui::Ui, app: &mut NanoPdfApp, t:
             None
         };
         if let Some((icon, color)) = badge {
-            let bsize = if compact { 10.0 } else { 12.0 };
+            let bsize = 10.0;
             let badge_rect = egui::Rect::from_center_size(rect.right_top() + egui::vec2(-4.0, 4.0), egui::Vec2::splat(bsize));
             ui.painter().circle_filled(badge_rect.center(), bsize * 0.5 + 1.0, t.panel);
             widgets::icons::paint(ui, badge_rect, icon, bsize, color);
@@ -204,17 +214,10 @@ pub(crate) fn nanodoc_compare_switch(ui: &mut egui::Ui, app: &mut NanoPdfApp, t:
     let response = theme::hand(response).on_hover_text(tip);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, enabled, tl!("NanoDoc cloud comparison")));
     if response.clicked() {
-        app.toggle_compare_nanodoc(compact);
+        app.toggle_compare_nanodoc();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    app.nanodoc_context_menu(
-        &response,
-        crate::app::nanodoc_account::NanoDocContextMenu::Compare {
-            enabled,
-            show_recompare: compact && app.active_compare().is_some(),
-            in_workspace: compact,
-        },
-    );
+    app.nanodoc_context_menu(&response, crate::app::nanodoc_account::NanoDocContextMenu::Compare { enabled });
 }
 
 /// The Compare Files dialog: pick old and new documents (tab or disk), swap, and choose local or NanoDoc cloud mode.
@@ -299,21 +302,11 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens) -> (bool
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
-        nanodoc_compare_switch(ui, app, t, false);
+        nanodoc_intro_badge(ui, t);
         ui.vertical(|ui| {
-            let signed_in = app.nanodoc_signed_in_for_compare();
-            let cloud = app.compare_draft.nanodoc_enabled && signed_in;
-            ui.label(egui::RichText::new(if cloud { tl!("NanoDoc Cloud Comparison") } else { tl!("Local Fast Comparison") }).strong());
+            ui.label(egui::RichText::new(tl!("NanoDoc Cloud Comparison")).strong());
             ui.label(
-                egui::RichText::new(if cloud {
-                    tl!("Semantic paragraph, table, header/footer, and typo comparison via NanoDoc.")
-                } else if signed_in {
-                    tl!("Offline word & visual comparison. Click the NanoDoc icon to use cloud comparison.")
-                } else {
-                    tl!("Offline word & visual comparison. Click the NanoDoc icon to sign in for cloud comparison.")
-                })
-                .small()
-                .color(t.text_muted),
+                egui::RichText::new(tl!("Semantic paragraph, table, header/footer, and typo comparison via NanoDoc.")).small().color(t.text_muted),
             );
         });
     });
