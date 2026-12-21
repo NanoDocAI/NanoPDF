@@ -41,18 +41,22 @@ fn compare_two_versions() {
     h.get_by_label("Compare Files");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     assert_eq!(h.state().right, Some(RightPanel::Compare));
     assert_eq!(h.state().toast.clone().unwrap().0, "2 differences found");
     h.get_by_label("2 Replaced");
     h.get_by_label("\"five\" → \"three\"").click();
     h.run_steps(2);
     assert_eq!(h.state().active_compare().unwrap().selected, Some(0));
-    let id = h.state().active_ids().unwrap().1;
     let i = h.state().active_ids().unwrap().0;
     assert_eq!(h.state().views[i].compare_marks.len(), 2);
-    // Side by side: the old file's half shades its side of the changes and keeps zoom
-    // synchronized across both panes; "New file only" ends side by side.
-    assert!(h.state().active_compare().unwrap().side_by_side, "side by side on a wide window");
+    // Side by side only: the old file's half shades its side of the changes and keeps zoom
+    // synchronized across both panes; Side by side / New file only / Mark as comments are omitted.
+    assert!(h.state().active_compare().unwrap().side_by_side, "compare always displays side by side");
+    assert!(h.query_by_label("Side by side").is_none());
+    assert!(h.query_by_label("New file only").is_none());
+    assert!(h.query_by_label("Mark as comments").is_none());
     let old_i = h.state().views.iter().position(|v| v.id == h.state().active_compare().unwrap().old).unwrap();
     assert_eq!(h.state().views[old_i].compare_marks.len(), 2, "replaced words shaded on the old file too");
     assert!(h.state().views[old_i].flash.is_some(), "the old half jumped to the change");
@@ -62,17 +66,6 @@ fn compare_two_versions() {
     h.state_mut().views[old_i].set_zoom(2.0);
     h.run_steps(2);
     assert!((h.state().views[i].zoom - 2.0).abs() < 0.01, "zooming the old half syncs the new half");
-    h.get_by_label("New file only").click();
-    h.run_steps(2);
-    assert!(!h.state().active_compare().unwrap().side_by_side);
-    h.get_by_label("Side by side").click();
-    h.run_steps(2);
-    assert!(h.state().active_compare().unwrap().side_by_side);
-    h.get_by_label("New file only").click();
-    h.run_steps(2);
-    h.get_by_label("Mark as comments").click();
-    h.run_steps(3);
-    assert_eq!(h.state().session.get(id).unwrap().info.annotations.len(), 2);
     h.get_by_label("Report…").click();
     h.run_steps(3);
     assert_eq!(h.state().session.get(h.state().active_ids().unwrap().1).unwrap().name, "Compare Report.pdf");
@@ -95,6 +88,8 @@ fn side_by_side() -> Harness<'static, NanoPdfApp> {
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     assert!(h.state().active_compare().unwrap().side_by_side);
     h
 }
@@ -150,6 +145,8 @@ fn compare_filters_hide_text_or_visual_changes() {
     h.state_mut().compare_old = h.state().views.first().map(|v| v.id);
     h.state_mut().run_compare();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     let new_i = h.state().active_ids().unwrap().0;
     let old_i = h.state().views.iter().position(|v| v.id == h.state().active_compare().unwrap().old).unwrap();
     // Visual differences are shaded orange (compare_ui::VISUAL), text changes in their kind's colour.
@@ -336,17 +333,24 @@ fn compare_dialog_supports_swap_single_tab_disk_path_and_nanodoc_login_gate() {
     h.get_by_label("Swap old and new files").click();
     h.run_steps(2);
 
-    // Clicking NanoDoc switch when not signed in opens the NanoDoc login dialog and sets pending_login_enable.
-    h.get_by_label("NanoDoc cloud comparison").click();
-    h.run_steps(2);
+    // In the Compare Files dialog, the NanoDoc badge is a non-interactive always-lit feature intro
+    // (defaulting NanoDoc on), rather than a toggle switch.
+    assert!(h.state().compare_draft.nanodoc_enabled);
+    h.get_by_label("NanoDoc Cloud Comparison");
+    h.get_by_label("Semantic paragraph, table, header/footer, and typo comparison via NanoDoc.");
+    assert!(h.query_by_label("Local Fast Comparison").is_none());
+    assert!(h.query_by_label("NanoDoc cloud comparison").is_none());
+
+    // Clicking Compare loads disk-old.pdf internally, automatically prompts NanoDoc login while signed out,
+    // and cancelling keeps the local compare workspace active.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
+    h.run_steps(3);
     assert!(h.state().compare_draft.pending_login_enable);
     h.get_by_label("Sign in to NanoDoc");
     h.state_mut().cancel_nanodoc_login();
     h.run_steps(2);
-
-    // Clicking Compare loads disk-old.pdf internally without adding an extra tab and runs local compare.
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
-    h.run_steps(3);
+    assert!(h.query_by_label("Sign in to NanoDoc").is_none());
+    assert!(!h.state().compare_draft.pending_login_enable);
     assert_eq!(h.state().views.len(), 1);
     let old_doc_id = h.state().active_compare().unwrap().old;
     assert!(h.state().session.get(old_doc_id).is_some());
@@ -354,12 +358,15 @@ fn compare_dialog_supports_swap_single_tab_disk_path_and_nanodoc_login_gate() {
     assert_eq!(h.state().toast.clone().unwrap().0, "1 difference found");
     // Side-by-side compare hides the floating quick bars and exposes "Exit compare" in the top bar.
     assert!(h.query_by_label("Hand (H)").is_none());
+    let host_doc_id = h.state().views[0].id;
     h.get_by_label("Exit compare").click();
     h.run_steps(2);
     assert!(h.state().active_compare().is_none());
     assert!(h.state().right.is_none());
+    assert!(h.state().views.is_empty(), "Exit compare closes the comparison window instead of switching to single-doc view");
     assert!(h.state().session.get(old_doc_id).is_none(), "companion document closes on Exit compare");
-    h.get_by_label("Hand (H)");
+    assert!(h.state().session.get(host_doc_id).is_none(), "comparison host tab closes on Exit compare");
+    h.get_by_label_contains("Welcome to NanoPDF");
 }
 
 #[test]
@@ -371,10 +378,11 @@ fn swapped_disk_compare_keeps_host_tab_handles_new_file_only_and_promotes_only_o
     let disk_b = dir.0.join("disk-b.pdf");
     std::fs::write(&disk_b, &v_b).unwrap();
 
+    let v_a_init = v_a.clone();
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
         let mut app = NanoPdfApp::new();
         app.set_option("language", "en").unwrap();
-        app.open_bytes("doc-a.pdf", None, v_a.clone()).unwrap();
+        app.open_bytes("doc-a.pdf", None, v_a_init.clone()).unwrap();
         app
     });
     h.run_steps(4);
@@ -390,6 +398,8 @@ fn swapped_disk_compare_keeps_host_tab_handles_new_file_only_and_promotes_only_o
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
 
     // Host tab remains doc-a.pdf with no extra tab added.
     assert_eq!(h.state().views.len(), 1);
@@ -401,39 +411,43 @@ fn swapped_disk_compare_keeps_host_tab_handles_new_file_only_and_promotes_only_o
     assert_eq!(old_id, doc_a_id);
     assert_ne!(new_id, doc_a_id);
 
-    // In New file only, the swapped new file (disk-b.pdf) is shown with its caption bar.
-    h.get_by_label("New file only").click();
-    h.run_steps(2);
-    assert!(!h.state().active_compare().unwrap().side_by_side);
-    h.get_by_label("Side by side").click();
-    h.run_steps(2);
+    // Swapped disk compare always opens side by side without Side by side / New file only / Mark as comments.
+    assert!(h.state().active_compare().unwrap().side_by_side);
+    assert!(h.query_by_label("New file only").is_none());
+    assert!(h.query_by_label("Side by side").is_none());
+    assert!(h.query_by_label("Mark as comments").is_none());
 
-    // Exiting compare releases disk-b.pdf and restores doc-a.pdf and its pre-compare zoom.
+    // Exiting compare closes the comparison window (host tab + companion) instead of leaving single-doc view.
     h.get_by_label("Exit compare").click();
     h.run_steps(2);
-    assert_eq!(h.state().views.len(), 1);
-    assert_eq!(h.state().active_ids().map(|(_, id)| id), Some(doc_a_id));
+    assert!(h.state().views.is_empty());
+    assert!(h.state().compare_sessions.is_empty());
+    assert!(h.state().right.is_none());
     assert!(h.state().session.get(new_id).is_none());
-    assert!((h.state().views[0].zoom - 1.5).abs() < 0.01);
+    assert!(h.state().session.get(doc_a_id).is_none());
 
-    // Re-run swapped compare and click Mark as comments: only now does disk-b.pdf open as a dirty tab.
+    // Re-open doc-a.pdf, start swapped compare again, and verify closing the host tab exits compare cleanly.
+    h.state_mut().open_bytes("doc-a.pdf", None, v_a).unwrap();
+    h.run_steps(2);
     assert!(h.state_mut().execute("doc.compare"));
+    h.run_steps(2);
+    h.state_mut().compare_draft.old = Some(nanopdf_ui_egui::compare_ui::CompareSource::Path(disk_b));
+    h.run_steps(2);
+    h.get_by_label("Swap old and new files").click();
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     let new_id_2 = h.state().active_compare().unwrap().new;
-    h.get_by_label("Mark as comments").click();
-    h.run_steps(3);
-    assert_eq!(h.state().views.len(), 2, "Mark as comments opens modified companion in a tab so comments can be saved");
-    assert_eq!(h.state().active_ids().map(|(_, id)| id), Some(doc_a_id));
-    assert!(h.state().session.get(new_id_2).unwrap().dirty);
+    assert_eq!(h.state().views.len(), 1);
+    assert!(h.state().session.get(new_id_2).is_some());
 
-    // Closing the host tab while comparing cleanly exits compare and removes the partner overlays.
     h.state_mut().close_tab(0);
     h.run_steps(2);
     assert!(h.state().compare_sessions.is_empty());
     assert!(h.state().right.is_none());
-    assert!(h.state().views[0].compare_marks.is_empty());
+    assert!(h.state().session.get(new_id_2).is_none());
 }
 
 #[test]
@@ -636,11 +650,9 @@ fn nanodoc_compare_rail_filter_drawer_marking_and_report() {
     h.run_steps(2);
     assert!(!h.state().active_compare().unwrap().sync_scroll);
 
-    // Mark as comments & Report work for NanoDoc comparison too (two items on `new` get annotations).
-    h.get_by_label("Mark as comments").click();
-    h.run_steps(2);
-    assert_eq!(h.state().session.get(new_id).unwrap().info.annotations.len(), 2);
-
+    // Report works for NanoDoc comparison, while Mark as comments is not shown in the UI.
+    assert!(h.query_by_label("Mark as comments").is_none());
+    let _ = new_id;
     h.get_by_label("Report…").click();
     h.run_steps(2);
     assert_eq!(h.state().session.get(h.state().active_ids().unwrap().1).unwrap().name, "Compare Report.pdf");
@@ -725,19 +737,19 @@ fn recompare_detects_modified_document_and_refreshes_snapshot() {
     });
     h.run_steps(4);
 
+    // Add an annotation while comparing side by side; both the drawer and topbar report staleness.
     assert!(h.state_mut().execute("doc.compare"));
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
 
     let new_id = h.state().views[1].id;
     let initial_gen = h.state().session.get(new_id).unwrap().edit_generation();
     assert_eq!(h.state().active_compare().unwrap().new_generation, initial_gen);
     assert!(h.query_by_label("Document changed since last comparison.").is_none());
 
-    // Switch to "New file only", add an annotation, and switch back to "Side by side".
-    h.get_by_label("New file only").click();
-    h.run_steps(2);
     {
         let app = h.state_mut();
         let rect_shape = Shape::Rectangle { rect: [100.0, 80.0, 300.0, 200.0] };
@@ -747,8 +759,6 @@ fn recompare_detects_modified_document_and_refreshes_snapshot() {
     }
     h.run_steps(2);
     h.get_by_label("Document changed since last comparison.");
-    h.get_by_label("Side by side").click();
-    h.run_steps(2);
     h.get_by_label("Document modified");
 
     // Clicking Recompare updates the comparison generation and clears the stale notice.
@@ -1393,19 +1403,19 @@ fn local_compare_omits_middle_rail_supports_split_drag_and_keeps_topbar_in_new_f
     h.run_steps(2);
     assert!((h.state().active_compare().unwrap().split_ratio - 0.5).abs() < 1e-4);
 
-    // Switch to `New file only` and close the right drawer: compare topbar & exit/restore controls remain visible.
-    h.get_by_label("New file only").click();
-    h.run_steps(2);
-    assert!(!h.state().active_compare().unwrap().side_by_side);
+    // Close the right drawer: compare topbar retains Recompare, Report…, Sync scroll, and Exit compare
+    // without Side by side / New file only / Mark as comments.
     h.get_by_label("Differences").click();
     h.run_steps(2);
     assert!(h.state().right.is_none());
-
-    h.get_by_label("Exit compare");
-    assert!(h.query_by_label("Sync scroll").is_none(), "Sync scroll hides in single-pane New file only mode");
-    h.get_by_label("Side by side").click();
-    h.run_steps(2);
     assert!(h.state().active_compare().unwrap().side_by_side);
+
+    h.get_by_label("Sync scroll");
+    h.get_by_label("Recompare");
+    h.get_by_label("Report…");
+    assert!(h.query_by_label("Side by side").is_none());
+    assert!(h.query_by_label("New file only").is_none());
+    assert!(h.query_by_label("Mark as comments").is_none());
 
     h.get_by_label("Exit compare").click();
     h.run_steps(2);
@@ -1413,7 +1423,7 @@ fn local_compare_omits_middle_rail_supports_split_drag_and_keeps_topbar_in_new_f
 }
 
 #[test]
-fn nanodoc_compare_shows_cached_badge_and_retains_topbar_in_new_file_only() {
+fn nanodoc_compare_shows_cached_badge_and_stays_side_by_side() {
     use nanopdf_engine::compare::{CompareOutcome, resolve_nanodoc_diff};
     use nanopdf_engine::nanodoc::NanoDocDiffData;
     use std::sync::Arc;
@@ -1448,20 +1458,20 @@ fn nanodoc_compare_shows_cached_badge_and_retains_topbar_in_new_file_only() {
     };
     {
         let app = h.state_mut();
-        // Seed NanoDoc comparison with `is_nanodoc_cache = true` and `side_by_side = false` (New file only).
         app.set_compare_state(nanopdf_ui_egui::compare_ui::CompareState::new(old_id, new_id, CompareOutcome::NanoDoc(resolved), false, true));
         app.right = None;
     }
     h.run_steps(3);
 
-    // Topbar renders `Cached`, filter dropdown, `Side by side`, and `Exit compare` in New file only mode.
+    // Side-by-side is always enforced; topbar renders Cached, filter dropdown, Recompare, Report…, and Exit compare.
+    assert!(h.state().active_compare().unwrap().side_by_side);
     h.get_by_label("Cached");
     h.get_by_label("All differences (1)");
     h.get_by_label("Exit compare");
-    h.get_by_label("Side by side").click();
-    h.run_steps(2);
-    assert!(h.state().active_compare().unwrap().side_by_side);
     h.get_by_label("Next difference");
+    assert!(h.query_by_label("Side by side").is_none());
+    assert!(h.query_by_label("New file only").is_none());
+    assert!(h.query_by_label("Mark as comments").is_none());
 }
 
 #[test]
@@ -1535,16 +1545,12 @@ fn leader_persists_clamped_when_document_scrolls_off_screen_and_rail_hides_unloc
 }
 
 #[test]
-fn new_file_only_zoom_does_not_affect_side_by_side() {
-    use nanopdf_engine::compare::{CompareOutcome, resolve_nanodoc_diff};
-    use nanopdf_engine::nanodoc::NanoDocDiffData;
-    use std::sync::Arc;
-
+fn narrow_window_still_opens_side_by_side_and_omits_removed_buttons() {
     let s = Session::new();
     let b1 = s.create_from_text("t", "Baseline document").unwrap().to_vec();
     let b2 = s.create_from_text("t", "Updated document").unwrap().to_vec();
 
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+    let mut h = Harness::builder().with_size(egui::vec2(820.0, 640.0)).build_eframe(move |_cc| {
         let mut app = NanoPdfApp::new();
         app.set_option("language", "en").unwrap();
         app.open_bytes("v1.pdf", None, b1.clone()).unwrap();
@@ -1553,51 +1559,17 @@ fn new_file_only_zoom_does_not_affect_side_by_side() {
     });
     h.run_steps(4);
 
-    let old_id = h.state().views[0].id;
-    let new_id = h.state().views[1].id;
-    let payload: NanoDocDiffData = serde_json::from_value(serde_json::json!({ "diffs": [] })).unwrap();
-    let resolved = {
-        let state = h.state();
-        resolve_nanodoc_diff(state.session.get(old_id).unwrap(), state.session.get(new_id).unwrap(), Arc::new(payload))
-    };
-    {
-        let app = h.state_mut();
-        app.set_compare_state(nanopdf_ui_egui::compare_ui::CompareState::new(old_id, new_id, CompareOutcome::NanoDoc(resolved), true, false));
-        app.right = Some(RightPanel::Compare);
-    }
-    h.run_steps(3);
-    assert_eq!(h.state().views[0].fit, nanopdf_ui_egui::canvas::Fit::Width);
-    assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::Width);
-
-    // Zooming the left pane to 140% in Side by side keeps the right pane synchronized at 140%.
-    h.state_mut().views[0].set_zoom(1.4);
+    assert!(h.state_mut().execute("doc.compare"));
     h.run_steps(2);
-    assert_eq!(h.state().views[0].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[0].zoom - 1.4).abs() < 0.01);
-    assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[1].zoom - 1.4).abs() < 0.01);
-
-    // Switch to New file only and zoom to fixed 175%.
-    h.get_by_label("New file only").click();
-    h.run_steps(2);
-    h.state_mut().views[1].set_zoom(1.75);
-    h.run_steps(2);
-    assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[1].zoom - 1.75).abs() < 0.01);
-
-    // Returning to Side by side restores the synchronized 140% zoom instead of inheriting 175%.
-    h.get_by_label("Side by side").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
-    assert_eq!(h.state().views[0].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[0].zoom - 1.4).abs() < 0.01);
-    assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[1].zoom - 1.4).abs() < 0.01);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
 
-    // Switching back to New file only restores its remembered 175% zoom.
-    h.get_by_label("New file only").click();
-    h.run_steps(3);
-    assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[1].zoom - 1.75).abs() < 0.01);
+    assert!(h.state().active_compare().unwrap().side_by_side, "compare must open side by side even in narrow windows");
+    assert!(h.query_by_label("Side by side").is_none());
+    assert!(h.query_by_label("New file only").is_none());
+    assert!(h.query_by_label("Mark as comments").is_none());
 }
 
 #[test]
@@ -1627,16 +1599,17 @@ fn pre_compare_single_file_zoom_starts_compare_at_fit_width_and_restores_on_exit
     h.state_mut().compare_old = Some(old_id);
     h.state_mut().run_compare();
     h.run_steps(4);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     assert_eq!(h.state().views[0].fit, nanopdf_ui_egui::canvas::Fit::Width);
     assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::Width);
 
-    // Exiting comparison restores each document's prior single-file zoom.
+    // Exiting comparison closes the comparison host tab and restores the surviving tab's prior zoom.
     h.get_by_label("Exit compare").click();
     h.run_steps(3);
+    assert_eq!(h.state().views.len(), 1);
     assert_eq!(h.state().views[0].fit, nanopdf_ui_egui::canvas::Fit::None);
     assert!((h.state().views[0].zoom - 1.6).abs() < 0.01);
-    assert_eq!(h.state().views[1].fit, nanopdf_ui_egui::canvas::Fit::None);
-    assert!((h.state().views[1].zoom - 2.25).abs() < 0.01);
 }
 
 #[test]
@@ -1810,6 +1783,8 @@ fn side_by_side_always_syncs_zoom_and_fit_and_keeps_sync_scroll_aligned() {
     h.state_mut().compare_old = Some(old_id);
     h.state_mut().run_compare();
     h.run_steps(4);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     assert!(!h.state().active_compare().unwrap().sync_scroll);
 
     // 1. Even with Sync scroll off, pinch/zoom gesture on the left pane syncs zoom to the right pane.
@@ -2117,6 +2092,8 @@ fn new_comparison_on_unrelated_document_keeps_previous_comparison_open_and_hides
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     assert_eq!(h.state().right, Some(RightPanel::Compare));
     let scan_comp_id = h.state().compare_session_for_host(scan_id).unwrap().companion.as_ref().unwrap().doc_id;
     h.get_by_label("\"baseline\" → \"revised\"");
@@ -2138,6 +2115,8 @@ fn new_comparison_on_unrelated_document_keeps_previous_comparison_open_and_hides
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
 
     // Both comparisons exist simultaneously without closing the previous one.
     assert_eq!(h.state().compare_sessions.len(), 2);
@@ -2166,18 +2145,20 @@ fn new_comparison_on_unrelated_document_keeps_previous_comparison_open_and_hides
     h.run_steps(2);
     assert!(h.state().right.is_none());
 
-    // 5. Exiting comparison B closes only comparison B and leaves comparison A open.
+    // 5. Exiting comparison B closes comparison B's host tab + companion, leaves comparison A open,
+    // and returns focus to comparison A rather than showing contract.pdf as a single document.
     h.state_mut().active = Some(1);
     h.run_steps(2);
     h.get_by_label("Exit compare").click();
     h.run_steps(3);
     assert_eq!(h.state().compare_sessions.len(), 1);
+    assert_eq!(h.state().views.len(), 1);
+    assert_eq!(h.state().active_ids().map(|(_, id)| id), Some(scan_id));
+    assert!(h.state().session.get(contract_id).is_none());
     assert!(h.state().session.get(contract_comp_id).is_none());
     assert!(h.state().compare_for(scan_id).is_some());
     assert!(h.state().session.get(scan_comp_id).is_some());
 
-    h.state_mut().active = Some(0);
-    h.run_steps(2);
     assert!(!h.state().views[0].compare_marks.is_empty());
     h.get_by_label("Exit compare");
 }
@@ -2205,6 +2186,8 @@ fn two_tab_comparison_stays_open_when_starting_another_and_closing_tab_only_exit
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
     h.get_by_label("\"alpha\" → \"omega\"");
 
     // Open two more unrelated documents and run a second two-tab comparison.
@@ -2220,6 +2203,8 @@ fn two_tab_comparison_stays_open_when_starting_another_and_closing_tab_only_exit
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
     h.run_steps(3);
+    h.state_mut().cancel_nanodoc_login();
+    h.run_steps(2);
 
     assert_eq!(h.state().compare_sessions.len(), 2);
     assert!(h.state().compare_for(a2_id).is_some());
@@ -2379,4 +2364,124 @@ fn side_by_side_footer_and_rail_inputs_have_accessible_names() {
     }
     h.run_steps(3);
     h.check_accessibility();
+}
+
+#[test]
+fn recent_nanodoc_compare_record_persists_and_reopens_without_uploading() {
+    use nanopdf_engine::compare::CompareOutcome;
+    use nanopdf_engine::nanodoc::{DiffCache, NanoDocCache, NanoDocDiffData, NanoDocSettings};
+
+    let dir = TempDir::new("nanopdf-recent-nanodoc-compare");
+    let cache_dir = dir.0.join("cache");
+    std::fs::create_dir_all(cache_dir.join("diff")).unwrap();
+
+    let s = Session::new();
+    let v1 = s.create_from_text("t", "Baseline agreement text").unwrap().to_vec();
+    let v2 = s.create_from_text("t", "Updated agreement text").unwrap().to_vec();
+    let old_path = dir.0.join("old.pdf");
+    let new_path = dir.0.join("new.pdf");
+    std::fs::write(&old_path, &v1).unwrap();
+    std::fs::write(&new_path, &v2).unwrap();
+
+    // Unreachable gateway URL guarantees that any network upload attempt would fail.
+    let base_url = "https://unreachable.example.test/nanodoc";
+    let token = "oat_recent_compare_cache_test";
+    let scope = NanoDocCache::credential_scope(token);
+    let payload: NanoDocDiffData = serde_json::from_value(serde_json::json!({
+        "diffs": [{
+            "id": 0,
+            "main_type": "chars_replace",
+            "left": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "Baseline agreement text"}],
+            "right": [{"page": 0, "location": [40.0, 40.0, 200.0, 60.0], "source_text": "Updated agreement text"}]
+        }]
+    }))
+    .unwrap();
+    DiffCache::persistent(cache_dir.join("diff")).seed_cached(base_url, &v1, &v2, &scope, payload).unwrap();
+
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 1600.0)).build_eframe({
+        let cache_dir = cache_dir.clone();
+        move |_cc| {
+            let mut app = NanoPdfApp::new();
+            app.set_option("language", "en").unwrap();
+            app.set_nanodoc_cache_directory(cache_dir.clone());
+            app.set_nanodoc_settings(NanoDocSettings { base_url: base_url.into(), access_token: token.into() });
+            app
+        }
+    });
+    h.run_steps(3);
+
+    let home_card = h
+        .query_all_by_label("NanoDoc Document Compare")
+        .max_by_key(|n| n.accesskit_node().raw_bounds().unwrap().x0 as i32)
+        .expect("Home NanoDoc Document Compare card");
+    home_card.click();
+    h.run_steps(2);
+    {
+        let app = h.state_mut();
+        app.compare_draft.old = Some(nanopdf_ui_egui::compare_ui::CompareSource::Path(old_path.clone()));
+        app.compare_draft.new = Some(nanopdf_ui_egui::compare_ui::CompareSource::Path(new_path.clone()));
+        app.compare_draft.nanodoc_enabled = true;
+    }
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
+    h.run_steps(3);
+
+    assert!(h.state().compare_session_for_host(h.state().views[0].id).is_some_and(|sess| sess.pending.is_none()));
+    assert!(matches!(h.state().active_compare().unwrap().outcome, CompareOutcome::NanoDoc(_)));
+    assert!(h.state().active_compare().unwrap().is_nanodoc_cache);
+    assert!(h.state().active_compare().unwrap().side_by_side);
+    assert_eq!(h.state().recent_compares.len(), 1);
+    assert_eq!(h.state().recent_compares[0].diff_count, Some(1));
+    assert!(h.state().recent_compares[0].nanodoc);
+    assert!(h.state().recent.is_empty());
+
+    // Close the compare window and serialize settings as across an app restart.
+    h.get_by_label("Exit compare").click();
+    h.run_steps(3);
+    assert!(h.state().views.is_empty());
+    h.get_by_label("old.pdf → new.pdf");
+    let persisted = h.state().persist();
+
+    // Restart into a brand-new NanoPdfApp using the same persisted state and disk diff cache.
+    let mut h2 = Harness::builder().with_size(egui::vec2(1400.0, 1600.0)).build_eframe({
+        let cache_dir = cache_dir.clone();
+        move |_cc| {
+            let mut app = NanoPdfApp::new();
+            app.set_option("language", "en").unwrap();
+            app.restore(&persisted);
+            app.set_nanodoc_cache_directory(cache_dir.clone());
+            app.set_nanodoc_settings(NanoDocSettings { base_url: base_url.into(), access_token: token.into() });
+            app
+        }
+    });
+    h2.run_steps(3);
+
+    // Click the comparison record directly in Recent: enters dual-document NanoDoc view with zero uploads.
+    h2.get_by_label("old.pdf → new.pdf").click();
+    h2.run_steps(3);
+
+    assert_eq!(h2.state().views.len(), 1);
+    let host_id = h2.state().views[0].id;
+    let sess = h2.state().compare_session_for_host(host_id).expect("compare session active");
+    assert!(sess.pending.is_none(), "must restore from DiffCache synchronously without uploading");
+    assert!(sess.error.is_none());
+    assert!(sess.companion.as_ref().is_some_and(|c| c.name == "old.pdf"));
+    let cmp = h2.state().active_compare().expect("compare state installed");
+    assert!(cmp.side_by_side);
+    assert!(cmp.is_nanodoc_cache);
+    assert!(matches!(cmp.outcome, CompareOutcome::NanoDoc(_)));
+    assert_eq!(h2.state().right, Some(RightPanel::Compare));
+    h2.get_by_label("Cached");
+    h2.get_by_label("Next difference");
+
+    // Exit compare returns to Home, where hovering lets the user remove the comparison record.
+    h2.get_by_label("Exit compare").click();
+    h2.run_steps(3);
+    assert!(h2.state().views.is_empty());
+    h2.get_by_label("old.pdf → new.pdf").hover();
+    h2.run_steps(2);
+    h2.get_by_label("Remove old.pdf → new.pdf from Recent").click();
+    h2.run_steps(2);
+    assert!(h2.state().recent_compares.is_empty());
+    h2.get_by_label_contains("Files you open in NanoPDF appear here");
 }

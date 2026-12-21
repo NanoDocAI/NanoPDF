@@ -51,7 +51,7 @@ impl nanodoc_client::RefreshTokenStore for SavedRefreshTokenStore {
 #[derive(Clone, Copy)]
 pub(crate) enum NanoDocContextMenu {
     PageEnhancement { enabled: bool },
-    Compare { enabled: bool, show_recompare: bool, in_workspace: bool },
+    Compare { enabled: bool },
 }
 
 enum LoginEvent {
@@ -297,9 +297,8 @@ impl NanoPdfApp {
                             ui.close();
                         }
                     }
-                    NanoDocContextMenu::Compare { enabled, show_recompare, .. } => {
-                        if show_recompare && self.active_compare().is_some() && ui.add_enabled(enabled, egui::Button::new(tl!("Recompare"))).clicked()
-                        {
+                    NanoDocContextMenu::Compare { enabled } => {
+                        if self.active_compare().is_some() && ui.add_enabled(enabled, egui::Button::new(tl!("Recompare"))).clicked() {
                             recompare = true;
                             ui.close();
                         }
@@ -328,8 +327,8 @@ impl NanoPdfApp {
                         view.pending_nanodoc_login_enable = true;
                     }
                 }
-                NanoDocContextMenu::Compare { in_workspace, .. } => {
-                    if in_workspace && let Some(sess) = self.active_compare_session_mut() {
+                NanoDocContextMenu::Compare { .. } => {
+                    if let Some(sess) = self.active_compare_session_mut() {
                         sess.pending_login_enable = true;
                     }
                     self.compare_draft.pending_login_enable = true;
@@ -345,12 +344,9 @@ impl NanoPdfApp {
                 NanoDocContextMenu::PageEnhancement { .. } => self
                     .active_ids()
                     .map_or(crate::app::nanodoc::ClearCacheTarget::All, |(_, id)| crate::app::nanodoc::ClearCacheTarget::Document(id)),
-                NanoDocContextMenu::Compare { in_workspace: true, .. } => {
-                    self.active_compare_session().map_or(crate::app::nanodoc::ClearCacheTarget::All, |sess| {
-                        crate::app::nanodoc::ClearCacheTarget::Compare { host_id: sess.host_id }
-                    })
-                }
-                NanoDocContextMenu::Compare { in_workspace: false, .. } => crate::app::nanodoc::ClearCacheTarget::All,
+                NanoDocContextMenu::Compare { .. } => self.active_compare_session().map_or(crate::app::nanodoc::ClearCacheTarget::All, |sess| {
+                    crate::app::nanodoc::ClearCacheTarget::Compare { host_id: sess.host_id }
+                }),
             };
             self.clear_nanodoc_cache_for(target);
         }
@@ -612,9 +608,7 @@ impl NanoPdfApp {
                     }
                     if self.compare_draft.pending_login_enable {
                         self.compare_draft.pending_login_enable = false;
-                        if pending_hosts.is_empty() {
-                            self.compare_draft.nanodoc_enabled = true;
-                        }
+                        self.compare_draft.nanodoc_enabled = true;
                     }
                     self.nanodoc_account_ui.cancel_login();
                     self.nanodoc_account_ui.account = Some(*account);

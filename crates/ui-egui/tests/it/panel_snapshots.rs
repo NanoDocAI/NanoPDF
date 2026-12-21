@@ -223,6 +223,8 @@ fn open(p: RightPanel) -> (Harness<'static, NanoPdfApp>, &'static str) {
             h.run_steps(2);
             h.get_by_label("Compare").click();
             h.run_steps(3);
+            h.state_mut().cancel_nanodoc_login();
+            h.run_steps(2);
             return (h, "compare");
         }
     };

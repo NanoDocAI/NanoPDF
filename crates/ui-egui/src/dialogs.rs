@@ -1956,6 +1956,7 @@ fn finish_close(app: &mut NanoPdfApp, dialog: Dialog, modal_closed: bool, req: &
     if modal_closed || req.close || replaces {
         // Only now: the number in Preferences can pass through 0 on its way to the one wanted.
         app.recent.truncate(app.recent_limit);
+        app.recent_compares.truncate(app.recent_limit);
         app.dialog = None;
         app.props_draft = None;
         app.view_draft = None;

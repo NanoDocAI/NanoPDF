@@ -187,8 +187,12 @@ impl NanoPdfApp {
                 Some(p) => self.open_recent(&p),
                 None => self.notify_tr("No recent files"),
             },
-            "file.clear_recent" if self.recent.is_empty() => self.notify_tr("No recent files"),
-            "file.clear_recent" => self.recent.clear(),
+            "file.clear_recent" if self.recent.is_empty() && self.recent_compares.is_empty() => self.notify_tr("No recent files"),
+            "file.clear_recent" => {
+                self.recent.clear();
+                self.recent_compares.clear();
+                self.recent_timestamps.clear();
+            }
             "file.pin_folder" => self.pin_folder_dialog(),
             "file.save" => {
                 self.save_active(SaveTarget::InPlace);

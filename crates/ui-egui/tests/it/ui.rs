@@ -36,6 +36,14 @@ fn home_shows_welcome_and_tools() {
     let h = harness(|_| {});
     h.get_by_label_contains("Welcome to NanoPDF");
     assert!(h.query_all_by_label("Organize pages").count() >= 2, "tool list + home card");
+    let compare_nodes: Vec<_> = h.query_all_by_label("NanoDoc Document Compare").collect();
+    assert!(compare_nodes.len() >= 2, "tool list + home card");
+    let sidebar_compare = compare_nodes.iter().min_by_key(|n| n.accesskit_node().raw_bounds().unwrap().x0 as i32).unwrap();
+    let export_node = h.get_by_label("Export a PDF");
+    assert!(
+        sidebar_compare.accesskit_node().raw_bounds().unwrap().y1 <= export_node.accesskit_node().raw_bounds().unwrap().y0,
+        "NanoDoc Document Compare must appear first in the All tools sidebar"
+    );
     h.get_by_label("Open file");
 }
 

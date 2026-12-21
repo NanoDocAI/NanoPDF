@@ -2816,3 +2816,8 @@ animation effects	Off	關
 	Currently comparing with "{name}".	正在與「{name}」進行比對。
 	Currently participating in an active comparison.	目前正在參與比對。
 	Return to compare	回到比對
+	NanoDoc Document Compare	NanoDoc 文件比對
+	Highlight differences between two documents	高亮顯示兩份文件差異
+	Document Compare	文件比對
+	No differences	無差異
+@plural	{n} difference|{n} differences	{n} 處差異

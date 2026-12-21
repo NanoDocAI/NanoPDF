@@ -157,27 +157,17 @@ impl DiffCache {
             } else if self.directory.is_some() && entry.result.is_none() {
                 entry.job_id = None;
             }
-            if let Some(data) = self.read(&key, "json", MAX_RESULT).map_err(DiffError::cache)? {
-                match serde_json::from_slice::<DiffResultFile>(&data) {
-                    Ok(saved) if saved.key == key && json_checksum(&saved.result).is_ok_and(|hash| hash == saved.checksum) => {
-                        let data = Arc::new(saved.result);
-                        let (left_rotations, right_rotations) = self.read_rotations(&key, &saved.checksum);
-                        entry.result = None;
-                        entry.left_rotations.clear();
-                        entry.right_rotations.clear();
-                        entry.bytes = 0;
-                        warning = self.touch(&key).err();
-                        drop(entry);
-                        self.trim_memory().map_err(DiffError::cache)?;
-                        return Ok(CachedDiff { data, left_rotations, right_rotations, source: "cache", warning });
-                    }
-                    _ => {
-                        self.remove(&key, "json").map_err(DiffError::cache)?;
-                        let _ = self.remove(&key, "rot");
-                        warning = Some("NanoDoc cached comparison result was damaged; downloading again".into());
-                    }
-                }
+            let (hit, dmg) = self.read_disk_cached(&key).map_err(DiffError::cache)?;
+            if let Some(cached) = hit {
+                entry.result = None;
+                entry.left_rotations.clear();
+                entry.right_rotations.clear();
+                entry.bytes = 0;
+                drop(entry);
+                self.trim_memory().map_err(DiffError::cache)?;
+                return Ok(cached);
             }
+            warning = dmg;
         }
 
         let resumed = if let Some(id) = &entry.job_id {
@@ -248,6 +238,82 @@ impl DiffCache {
             warning = Some(error);
         }
         Ok(CachedDiff { data, left_rotations: download.left_rotations, right_rotations: download.right_rotations, source, warning })
+    }
+
+    /// Look up an already-cached diff result (in memory or on disk) without contacting NanoDoc.
+    pub fn try_read_cached(&self, base_url: &str, left_bytes: &[u8], right_bytes: &[u8], scope: &str) -> Result<Option<CachedDiff>, String> {
+        if scope.is_empty() {
+            return Ok(None);
+        }
+        let key = Self::cache_key_for_base(base_url, left_bytes, right_bytes, scope)?;
+        if self.directory.is_none() {
+            let slot = {
+                let entries = self.entries.lock().map_err(|_| "NanoDoc diff cache state is unavailable".to_owned())?;
+                entries.get(&key).cloned()
+            };
+            let Some(slot) = slot else { return Ok(None) };
+            let mut entry = slot.lock().map_err(|_| "NanoDoc diff cached task is unavailable".to_owned())?;
+            let Some(data) = entry.result.clone() else { return Ok(None) };
+            entry.used = chrono::Utc::now().timestamp_millis();
+            return Ok(Some(CachedDiff {
+                data,
+                left_rotations: entry.left_rotations.clone(),
+                right_rotations: entry.right_rotations.clone(),
+                source: "cache",
+                warning: None,
+            }));
+        }
+        let Some(_guard) = self.try_file_lock(&key)? else {
+            return Ok(None);
+        };
+        let (hit, _) = self.read_disk_cached(&key)?;
+        Ok(hit)
+    }
+
+    /// Persist a precomputed diff result under the normalized cache key (used in tests and offline seeding).
+    pub fn seed_cached(&self, base_url: &str, left_bytes: &[u8], right_bytes: &[u8], scope: &str, data: NanoDocDiffData) -> Result<(), String> {
+        if scope.is_empty() {
+            return Err("NanoDoc requires an account cache scope".into());
+        }
+        let key = Self::cache_key_for_base(base_url, left_bytes, right_bytes, scope)?;
+        let slot = {
+            let mut entries = self.entries.lock().map_err(|_| "NanoDoc diff cache state is unavailable".to_owned())?;
+            entries.entry(key.clone()).or_default().clone()
+        };
+        let mut entry = slot.lock().map_err(|_| "NanoDoc diff cached task is unavailable".to_owned())?;
+        let _guard = self.lock(&key)?;
+        if let Some(directory) = &self.directory {
+            prepare_directory(directory)?;
+        }
+        let checksum = json_checksum(&data)?;
+        let saved = DiffResultFile { key: key.clone(), checksum, result: data };
+        let size = self.write(&key, "json", &saved, MAX_RESULT)?;
+        let persisted = self.directory.is_some();
+        entry.result = (!persisted).then(|| Arc::new(saved.result));
+        entry.left_rotations.clear();
+        entry.right_rotations.clear();
+        entry.bytes = if persisted { 0 } else { size.saturating_mul(8) };
+        entry.used = chrono::Utc::now().timestamp_millis();
+        Ok(())
+    }
+
+    fn read_disk_cached(&self, key: &str) -> Result<(Option<CachedDiff>, Option<String>), String> {
+        let Some(data) = self.read(key, "json", MAX_RESULT)? else {
+            return Ok((None, None));
+        };
+        match serde_json::from_slice::<DiffResultFile>(&data) {
+            Ok(saved) if saved.key == key && json_checksum(&saved.result).is_ok_and(|hash| hash == saved.checksum) => {
+                let data = Arc::new(saved.result);
+                let (left_rotations, right_rotations) = self.read_rotations(key, &saved.checksum);
+                let warning = self.touch(key).err();
+                Ok((Some(CachedDiff { data, left_rotations, right_rotations, source: "cache", warning }), None))
+            }
+            _ => {
+                self.remove(key, "json")?;
+                let _ = self.remove(key, "rot");
+                Ok((None, Some("NanoDoc cached comparison result was damaged; downloading again".into())))
+            }
+        }
     }
 
     /// Clear the cached diff result, task receipt, and rotation sidecar for one document pair.
@@ -577,6 +643,37 @@ mod tests {
         assert!(directory.join(format!("{key_b}.json")).exists());
         assert!(directory.join(format!("{key_b}.job")).exists());
         assert!(directory.join(format!("{key_b}.rot")).exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn try_read_cached_returns_valid_disk_entry_and_rotations_without_client() {
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).unwrap();
+        let directory = std::env::temp_dir().join(format!("nanodoc-diff-read-cached-{}", digest(&random)));
+        prepare_directory(&directory).unwrap();
+        let cache = DiffCache::persistent(directory.clone());
+        let base_url = "https://example.test/nanodoc";
+        let scope = "account-a";
+        let key = DiffCache::cache_key_for_base(base_url, b"old-pdf", b"new-pdf", scope).unwrap();
+        let data: NanoDocDiffData = serde_json::from_value(serde_json::json!({ "diffs": [] })).unwrap();
+        let checksum = json_checksum(&data).unwrap();
+        cache.write(&key, "json", &DiffResultFile { key: key.clone(), checksum: checksum.clone(), result: data }, 4096).unwrap();
+        cache
+            .write(
+                &key,
+                "rot",
+                &DiffRotationsFile { key: key.clone(), checksum, left: BTreeMap::from([(0, 90.0)]), right: BTreeMap::from([(1, 180.0)]) },
+                1024,
+            )
+            .unwrap();
+
+        let hit = cache.try_read_cached(base_url, b"old-pdf", b"new-pdf", scope).unwrap().expect("cached diff hit");
+        assert_eq!(hit.source, "cache");
+        assert_eq!(hit.left_rotations, BTreeMap::from([(0, 90.0)]));
+        assert_eq!(hit.right_rotations, BTreeMap::from([(1, 180.0)]));
+        assert!(cache.try_read_cached(base_url, b"other", b"new-pdf", scope).unwrap().is_none());
+        assert!(cache.try_read_cached(base_url, b"old-pdf", b"new-pdf", "").unwrap().is_none());
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

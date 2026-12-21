@@ -71,42 +71,17 @@ impl NanoPdfApp {
         let new_slot = self.view_slot_for(new);
         let new_cur = new_slot.and_then(|ns| self.view(ns)).map(|v| (v.fit, v.zoom));
         let old_cur = old_slot.and_then(|os| self.view(os)).map(|v| (v.fit, v.zoom));
-        let existing_prev =
-            self.compare_session_for_host(host_id).and_then(|s| s.state.as_ref()).filter(|c| c.old == old && c.new == new).map(|prev| {
-                (
-                    prev.pre_compare_old_zoom,
-                    prev.pre_compare_new_zoom,
-                    prev.side_by_side_old_zoom,
-                    prev.side_by_side_zoom,
-                    prev.new_file_only_zoom,
-                    prev.side_by_side,
-                )
-            });
-        if let Some((pre_old, pre_new, sbs_old, sbs_new, nf_zoom, prev_sbs)) = existing_prev {
+        let existing_prev = self
+            .compare_session_for_host(host_id)
+            .and_then(|s| s.state.as_ref())
+            .filter(|c| c.old == old && c.new == new)
+            .map(|prev| (prev.pre_compare_old_zoom, prev.pre_compare_new_zoom));
+        if let Some((pre_old, pre_new)) = existing_prev {
             state.pre_compare_old_zoom = pre_old;
             state.pre_compare_new_zoom = pre_new;
-            state.side_by_side_old_zoom = sbs_old;
-            state.side_by_side_zoom = sbs_new;
-            state.new_file_only_zoom = if !prev_sbs { new_cur } else { nf_zoom };
-            if !prev_sbs && state.side_by_side {
-                let (target_fit, target_zoom) = state.side_by_side_zoom.unwrap_or((crate::canvas::Fit::Width, 1.0));
-                let (old_fit, old_zoom) = state.side_by_side_old_zoom.unwrap_or((crate::canvas::Fit::Width, 1.0));
-                if let Some(ns) = new_slot
-                    && let Some(nv) = self.view_mut(ns)
-                {
-                    super::restore_view_zoom(nv, target_fit, target_zoom);
-                }
-                if let Some(os) = old_slot
-                    && let Some(ov) = self.view_mut(os)
-                {
-                    super::restore_view_zoom(ov, old_fit, old_zoom);
-                }
-            }
         } else {
             state.pre_compare_old_zoom = old_cur;
             state.pre_compare_new_zoom = new_cur;
-            state.side_by_side_old_zoom = Some((crate::canvas::Fit::Width, 1.0));
-            state.side_by_side_zoom = Some((crate::canvas::Fit::Width, 1.0));
             if state.side_by_side {
                 if let Some(ns) = new_slot
                     && let Some(nv) = self.view_mut(ns)
@@ -142,37 +117,46 @@ impl NanoPdfApp {
         }
     }
 
-    pub(crate) fn toggle_compare_nanodoc(&mut self, in_workspace: bool) {
+    /// If NanoDoc is not signed in (or requires reauthentication), mark `host_id`'s session and
+    /// the dialog draft so sign-in completion automatically triggers NanoDoc cloud comparison, then
+    /// open the login dialog. Returns `true` when sign-in is required.
+    fn prompt_nanodoc_login_for_compare(&mut self, host_id: Option<DocId>) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.nanodoc_account_ui.account.as_ref().is_some_and(nanopdf_engine::nanodoc::NanoDocAccountSession::reauthentication_required) {
+        let needs_reauth =
+            self.nanodoc_account_ui.account.as_ref().is_some_and(nanopdf_engine::nanodoc::NanoDocAccountSession::reauthentication_required);
+        #[cfg(target_arch = "wasm32")]
+        let needs_reauth = false;
+
+        if !needs_reauth && self.nanodoc_signed_in_for_compare() {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if needs_reauth {
             self.sign_out_nanodoc();
-            if in_workspace && let Some(sess) = self.active_compare_session_mut() {
-                sess.pending_login_enable = true;
-            }
-            self.compare_draft.pending_login_enable = true;
-            self.start_nanodoc_login();
+        }
+        if let Some(id) = host_id
+            && let Some(sess) = self.compare_session_for_host_mut(id)
+        {
+            sess.pending_login_enable = true;
+        }
+        self.compare_draft.pending_login_enable = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.start_nanodoc_login();
+        true
+    }
+
+    pub(crate) fn toggle_compare_nanodoc(&mut self) {
+        let host_id = self.active_compare_session().map(|s| s.host_id);
+        if self.prompt_nanodoc_login_for_compare(host_id) {
             return;
         }
-        if !self.nanodoc_signed_in_for_compare() {
-            if in_workspace && let Some(sess) = self.active_compare_session_mut() {
-                sess.pending_login_enable = true;
-            }
-            self.compare_draft.pending_login_enable = true;
-            #[cfg(not(target_arch = "wasm32"))]
-            self.start_nanodoc_login();
-            return;
-        }
-        if in_workspace {
-            let target = self.active_compare_session_mut().and_then(|sess| {
-                sess.nanodoc_enabled = !sess.nanodoc_enabled;
-                let pair = sess.state.as_ref().map(|c| (c.old, c.new)).or(Some((sess.old_id, sess.new_id)));
-                pair.map(|(old, new)| (sess.host_id, old, new))
-            });
-            if let Some((host, old, new)) = target {
-                self.run_compare_pair_for(host, old, new);
-            }
-        } else {
-            self.compare_draft.nanodoc_enabled = !self.compare_draft.nanodoc_enabled;
+        let target = self.active_compare_session_mut().and_then(|sess| {
+            sess.nanodoc_enabled = !sess.nanodoc_enabled;
+            let pair = sess.state.as_ref().map(|c| (c.old, c.new)).or(Some((sess.old_id, sess.new_id)));
+            pair.map(|(old, new)| (sess.host_id, old, new))
+        });
+        if let Some((host, old, new)) = target {
+            self.run_compare_pair_for(host, old, new);
         }
     }
 
@@ -205,12 +189,174 @@ impl NanoPdfApp {
         let path_str = path.to_string_lossy().into_owned();
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("document.pdf").to_owned();
-        let prepared = self.session.prepare_open(&name, Some(path_str.clone()), std::sync::Arc::new(bytes), None).map_err(|e| e.to_string())?;
+        self.open_compare_companion_bytes(&name, Some(path_str), bytes)
+    }
+
+    fn open_compare_companion_bytes(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>) -> Result<super::CompareCompanion, String> {
+        let prepared = self.session.prepare_open(name, path.clone(), std::sync::Arc::new(bytes), None).map_err(|e| e.to_string())?;
         let doc_id = self.session.commit_open(prepared);
         self.session.set_reading_colors(doc_id, self.reading_colors);
         let doc = self.session.get(doc_id).ok_or_else(|| tl!("Could not open the selected PDF file.").to_owned())?;
         let view = crate::canvas::DocView::new(doc_id, &doc.info, self.view_defaults);
-        Ok(super::CompareCompanion { doc_id, view, path: Some(path_str), name })
+        Ok(super::CompareCompanion { doc_id, view, path, name: name.to_owned() })
+    }
+
+    fn record_recent_compare(&mut self, old_id: DocId, new_id: DocId, nanodoc: bool, diff_count: usize) {
+        if self.recent_limit == 0 {
+            return;
+        }
+        let (Some(old_doc), Some(new_doc)) = (self.session.get(old_id), self.session.get(new_id)) else {
+            return;
+        };
+        let (Some(old_path), Some(new_path)) = (old_doc.path.clone(), new_doc.path.clone()) else {
+            return;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::same_file(&old_path, &new_path) {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if old_path == new_path {
+            return;
+        }
+        let old_name = old_doc.name.clone();
+        let new_name = new_doc.name.clone();
+        self.recent_compares.retain(|c| !c.matches_pair(&old_path, &new_path));
+        self.recent_check.opened(&old_path);
+        self.recent_check.opened(&new_path);
+        let timestamp_ms = self.next_recent_timestamp();
+        self.recent_compares
+            .insert(0, crate::RecentCompare { old_name, old_path, new_name, new_path, nanodoc, diff_count: Some(diff_count), timestamp_ms });
+        self.recent_compares.truncate(self.recent_limit);
+    }
+
+    fn bump_recent_compare(&mut self, old_path: &str, new_path: &str) {
+        let Some(pos) = self.recent_compares.iter().position(|c| c.matches_pair(old_path, new_path)) else {
+            return;
+        };
+        let ts = self.next_recent_timestamp();
+        let mut entry = self.recent_compares.remove(pos);
+        entry.timestamp_ms = ts;
+        self.recent_compares.insert(0, entry);
+        self.recent_compares.truncate(self.recent_limit);
+    }
+
+    /// Re-open a documented comparison record directly into the dual-document comparison view.
+    /// Restores cached NanoDoc diff results synchronously without re-uploading files whenever present.
+    pub fn open_recent_compare(&mut self, entry: &crate::RecentCompare) {
+        // Focus an already-open comparison workspace for the exact pair if still active.
+        let active_host = self.compare_sessions.iter().find_map(|sess| {
+            let (oid, nid) = sess.state.as_ref().map_or((sess.old_id, sess.new_id), |s| (s.old, s.new));
+            let old_path = self.session.get(oid)?.path.as_deref()?;
+            let new_path = self.session.get(nid)?.path.as_deref()?;
+            entry.matches_pair(old_path, new_path).then_some(sess.host_id)
+        });
+        if let Some(host_id) = active_host
+            && let Some(hi) = self.views.iter().position(|v| v.id == host_id)
+        {
+            self.active = Some(hi);
+            self.all_tools_full = false;
+            self.right = Some(RightPanel::Compare);
+            self.bump_recent_compare(&entry.old_path, &entry.new_path);
+            return;
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if crate::same_file(&entry.old_path, &entry.new_path) {
+                self.notify_tr("Choose two different files to compare.");
+                return;
+            }
+            let find_unbusy_tab = |app: &Self, target: &str, exclude: Option<DocId>| -> Option<DocId> {
+                app.views.iter().find_map(|v| {
+                    if Some(v.id) == exclude || app.compare_session_for_doc(v.id).is_some() {
+                        return None;
+                    }
+                    let path = app.session.get(v.id)?.path.as_deref()?;
+                    crate::same_file(path, target).then_some(v.id)
+                })
+            };
+            let new_tab = find_unbusy_tab(self, &entry.new_path, None);
+            let old_tab = find_unbusy_tab(self, &entry.old_path, new_tab);
+
+            let new_bytes = if new_tab.is_none() {
+                match std::fs::read(&entry.new_path) {
+                    Ok(bytes) => Some(bytes),
+                    Err(e) => {
+                        self.notify(format!("{}: {e}", entry.new_path));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let old_bytes = if old_tab.is_none() {
+                match std::fs::read(&entry.old_path) {
+                    Ok(bytes) => Some(bytes),
+                    Err(e) => {
+                        self.notify(format!("{}: {e}", entry.old_path));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+
+            let (host_id, new_id, opened_new_tab) = match new_tab {
+                Some(nid) => (nid, nid, false),
+                None => {
+                    let Some(bytes) = new_bytes else { return };
+                    match self.open_compare_host_bytes(&entry.new_name, Some(entry.new_path.clone()), bytes) {
+                        Ok(nid) => (nid, nid, true),
+                        Err(err) => {
+                            self.notify(err);
+                            return;
+                        }
+                    }
+                }
+            };
+            let (old_id, companion) = match old_tab {
+                Some(oid) => (oid, None),
+                None => {
+                    let Some(bytes) = old_bytes else { return };
+                    match self.open_compare_companion_bytes(&entry.old_name, Some(entry.old_path.clone()), bytes) {
+                        Ok(comp) => (comp.doc_id, Some(comp)),
+                        Err(err) => {
+                            if opened_new_tab && let Some(hi) = self.views.iter().position(|v| v.id == host_id) {
+                                self.close_tab(hi);
+                            }
+                            self.notify(err);
+                            return;
+                        }
+                    }
+                }
+            };
+
+            let mut session = super::CompareSession::new(host_id, old_id, new_id);
+            session.companion = companion;
+            session.nanodoc_enabled = entry.nanodoc;
+            self.compare_sessions.push(session);
+            if let Some(hi) = self.views.iter().position(|v| v.id == host_id) {
+                self.active = Some(hi);
+            }
+            self.all_tools_full = false;
+            self.compare_panel_tab = Some(host_id);
+            self.compare_old = Some(old_id);
+            self.bump_recent_compare(&entry.old_path, &entry.new_path);
+
+            if entry.nanodoc {
+                if !self.try_restore_nanodoc_compare_from_cache(host_id, old_id, new_id) {
+                    self.run_compare_pair_for(host_id, old_id, new_id);
+                    self.prompt_nanodoc_login_for_compare(Some(host_id));
+                }
+            } else {
+                self.run_local_compare_for(host_id, old_id, new_id);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = entry;
+        }
     }
 
     /// Compare the chosen documents (from `compare_draft` or fallback `compare_old` + active tab).
@@ -279,17 +425,19 @@ impl NanoPdfApp {
                             }
                         };
                         let name = new_path.file_name().and_then(|n| n.to_str()).unwrap_or("document.pdf").to_owned();
-                        if let Err(err) = self.open_bytes_with_focus(&name, Some(new_path_str), bytes, true) {
-                            self.notify(err);
-                            return;
-                        }
-                        let Some((_, nid)) = self.active_ids() else {
-                            self.notify_tr("Could not open the selected PDF file.");
-                            return;
+                        let nid = match self.open_compare_host_bytes(&name, Some(new_path_str), bytes) {
+                            Ok(id) => id,
+                            Err(err) => {
+                                self.notify(err);
+                                return;
+                            }
                         };
                         let comp = match self.open_compare_companion_path(&old_path) {
                             Ok(c) => c,
                             Err(err) => {
+                                if let Some(hi) = self.views.iter().position(|v| v.id == nid) {
+                                    self.close_tab(hi);
+                                }
                                 self.notify(err);
                                 return;
                             }
@@ -322,9 +470,10 @@ impl NanoPdfApp {
             self.clear_compare_session(ch);
         }
 
+        self.compare_draft.nanodoc_enabled = true;
         let mut session = super::CompareSession::new(host_id, old_id, new_id);
         session.companion = new_companion;
-        session.nanodoc_enabled = self.compare_draft.nanodoc_enabled;
+        session.nanodoc_enabled = true;
         self.compare_sessions.push(session);
         if let Some(hi) = self.views.iter().position(|v| v.id == host_id) {
             self.active = Some(hi);
@@ -332,6 +481,7 @@ impl NanoPdfApp {
         self.compare_panel_tab = self.active_ids().map(|(_, id)| id);
         self.compare_old = Some(old_id);
         self.run_compare_pair_for(host_id, old_id, new_id);
+        self.prompt_nanodoc_login_for_compare(Some(host_id));
     }
 
     pub(crate) fn run_compare_pair_for(&mut self, host_id: DocId, old: DocId, new: DocId) {
@@ -401,9 +551,7 @@ impl NanoPdfApp {
                 }
                 let visual = self.session.compare_visual(old, new, 72.0).unwrap_or_default();
                 let n = comparison.changes.len();
-                let side_by_side = self.view_slot_for(old).is_some()
-                    && self.view_slot_for(new).is_some()
-                    && self.ctx.as_ref().is_none_or(|c| c.content_rect().width() >= 1000.0);
+                let side_by_side = self.view_slot_for(old).is_some() && self.view_slot_for(new).is_some();
                 let old_gen = self.session.get(old).map_or(0, |d| d.edit_generation());
                 let new_gen = self.session.get(new).map_or(0, |d| d.edit_generation());
                 let state = super::CompareState::new(old, new, CompareOutcome::Local { comparison, visual }, side_by_side, false)
@@ -417,6 +565,7 @@ impl NanoPdfApp {
                 if self.active_ids().is_some_and(|(_, id)| id == host_id) {
                     self.right = Some(RightPanel::Compare);
                 }
+                self.record_recent_compare(old, new, false, n);
                 self.notify(if n == 0 {
                     tl!("The text is the same").to_string()
                 } else if n == 1 {
@@ -430,18 +579,120 @@ impl NanoPdfApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn nanodoc_compare_settings_and_scope(&self) -> (nanopdf_engine::nanodoc::NanoDocSettings, String) {
+        let acct = self.nanodoc_account_ui.account.as_ref().filter(|acct| acct.signed_in());
+        let settings = acct.map(nanopdf_engine::nanodoc::NanoDocAccountSession::compare_settings).unwrap_or_else(|| self.nanodoc_settings.clone());
+        let scope =
+            acct.map(|acct| acct.cache_scope().to_owned()).unwrap_or_else(|| nanodoc_client::NanoDocCache::credential_scope(&settings.access_token));
+        (settings, scope)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_nanodoc_compare_for(
+        &mut self,
+        host_id: DocId,
+        old_id: DocId,
+        new_id: DocId,
+        cached: nanopdf_engine::nanodoc::CachedDiff,
+    ) -> Result<(), String> {
+        let fallback_rotations = |app: &Self, doc_id: DocId| -> std::collections::BTreeMap<usize, f32> {
+            app.nanodoc_document(doc_id)
+                .map(|layer| layer.view_rotations().iter().map(|(&p, &v)| (p, (-v).rem_euclid(360.0))).collect())
+                .unwrap_or_default()
+        };
+        let left_rots = if cached.left_rotations.is_empty() { fallback_rotations(self, old_id) } else { cached.left_rotations };
+        let right_rots = if cached.right_rotations.is_empty() { fallback_rotations(self, new_id) } else { cached.right_rotations };
+        let resolved =
+            self.session.resolve_nanodoc_diff_with_rotations(old_id, new_id, cached.data, &left_rots, &right_rots).map_err(|e| e.to_string())?;
+        let left_view_rots = resolved.left_view_rotations.clone();
+        let right_view_rots = resolved.right_view_rotations.clone();
+        if !left_view_rots.is_empty()
+            && self.nanodoc_document(old_id).is_none()
+            && let Some(old_slot) = self.view_slot_for(old_id)
+            && let Some(ov) = self.view_mut(old_slot)
+        {
+            ov.set_nanodoc_rotations(left_view_rots);
+        }
+        if !right_view_rots.is_empty()
+            && self.nanodoc_document(new_id).is_none()
+            && let Some(new_slot) = self.view_slot_for(new_id)
+            && let Some(nv) = self.view_mut(new_slot)
+        {
+            nv.set_nanodoc_rotations(right_view_rots);
+        }
+        let count = resolved.items.iter().filter(|it| it.category != nanodoc_client::DiffCategory::Equal).count();
+        let side_by_side = self.view_slot_for(old_id).is_some() && self.view_slot_for(new_id).is_some();
+        let old_gen = self.session.get(old_id).map_or(0, |d| d.edit_generation());
+        let new_gen = self.session.get(new_id).map_or(0, |d| d.edit_generation());
+        let mut state = super::CompareState::new(old_id, new_id, CompareOutcome::NanoDoc(resolved), side_by_side, cached.source == "cache")
+            .with_generations(old_gen, new_gen);
+        if count > 0 {
+            state.selected = Some(0);
+        }
+        if self.views.iter().any(|v| v.id == host_id) {
+            self.install_compare_state_for(host_id, old_id, new_id, state);
+            if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+                sess.error = None;
+                sess.drawer_open = true;
+                sess.nanodoc_enabled = true;
+            }
+            self.shade_compare_for(host_id);
+            if count > 0 {
+                let old_slot = self.view_slot_for(old_id);
+                let new_slot = self.view_slot_for(new_id);
+                self.compare_select(host_id, 0, old_id, new_id, old_slot, new_slot);
+            }
+        } else if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+            sess.state = Some(state);
+            sess.error = None;
+            sess.drawer_open = true;
+            sess.nanodoc_enabled = true;
+        }
+        if self.active_ids().is_some_and(|(_, id)| id == host_id) {
+            self.right = Some(RightPanel::Compare);
+        }
+        self.record_recent_compare(old_id, new_id, true, count);
+        self.notify(if count == 0 {
+            tl!("The text is the same").to_string()
+        } else if count == 1 {
+            tl!("1 difference found").to_string()
+        } else {
+            crate::i18n::fmt(tl!("{n} differences found"), &[("n", &count.to_string())])
+        });
+        if let Some(warning) = cached.warning {
+            self.notify(warning);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_restore_nanodoc_compare_from_cache(&mut self, host_id: DocId, old_id: DocId, new_id: DocId) -> bool {
+        if !self.nanodoc_signed_in_for_compare() {
+            return false;
+        }
+        let (settings, scope) = self.nanodoc_compare_settings_and_scope();
+        if self.session.nanodoc_diff_job(old_id, new_id, settings.clone()).is_err() {
+            return false;
+        }
+        let (Some(old_doc), Some(new_doc)) = (self.session.get(old_id), self.session.get(new_id)) else {
+            return false;
+        };
+        let Ok(Some(cached)) = self.nanodoc_diff_cache.try_read_cached(&settings.base_url, &old_doc.bytes, &new_doc.bytes, &scope) else {
+            return false;
+        };
+        self.finish_nanodoc_compare_for(host_id, old_id, new_id, cached).is_ok()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn start_nanodoc_compare_for(&mut self, host_id: DocId, old: DocId, new: DocId, force: bool) {
         self.cancel_pending_compare_for(host_id);
         if self.compare_session_for_host(host_id).is_none() {
             self.compare_sessions.push(super::CompareSession::new(host_id, old, new));
         }
-        let settings = self
-            .nanodoc_account_ui
-            .account
-            .as_ref()
-            .filter(|acct| acct.signed_in())
-            .map(nanopdf_engine::nanodoc::NanoDocAccountSession::compare_settings)
-            .unwrap_or_else(|| self.nanodoc_settings.clone());
+        if !force && self.try_restore_nanodoc_compare_from_cache(host_id, old, new) {
+            return;
+        }
+        let (settings, scope) = self.nanodoc_compare_settings_and_scope();
 
         let (Some(old_doc), Some(new_doc)) = (self.session.get(old), self.session.get(new)) else {
             self.notify_tr("The selected documents are unavailable.");
@@ -450,21 +701,10 @@ impl NanoPdfApp {
         let old_bytes = old_doc.bytes.clone();
         let new_bytes = new_doc.bytes.clone();
 
-        let job = match self.session.nanodoc_diff_job(old, new, settings.clone()) {
-            Ok(job) => {
-                let scope = self
-                    .nanodoc_account_ui
-                    .account
-                    .as_ref()
-                    .filter(|acct| acct.signed_in())
-                    .map(|acct| acct.cache_scope().to_owned())
-                    .unwrap_or_else(|| nanodoc_client::NanoDocCache::credential_scope(&settings.access_token));
-                job.with_auth(self.nanodoc_account_ui.account.as_ref().and_then(nanopdf_engine::nanodoc::NanoDocAccountSession::auth)).with_cache(
-                    self.nanodoc_diff_cache.clone(),
-                    scope,
-                    force,
-                )
-            }
+        let job = match self.session.nanodoc_diff_job(old, new, settings) {
+            Ok(job) => job
+                .with_auth(self.nanodoc_account_ui.account.as_ref().and_then(nanopdf_engine::nanodoc::NanoDocAccountSession::auth))
+                .with_cache(self.nanodoc_diff_cache.clone(), scope, force),
             Err(err) => {
                 if let Some(sess) = self.compare_session_for_host_mut(host_id) {
                     sess.error = Some(CompareError { old, new, message: err.clone() });
@@ -598,85 +838,11 @@ impl NanoPdfApp {
 
             match pending.receiver.try_recv() {
                 Ok(Ok(cached)) => {
-                    let fallback_rotations = |app: &Self, doc_id: DocId| -> std::collections::BTreeMap<usize, f32> {
-                        app.nanodoc_document(doc_id)
-                            .map(|layer| layer.view_rotations().iter().map(|(&p, &v)| (p, (-v).rem_euclid(360.0))).collect())
-                            .unwrap_or_default()
-                    };
-                    let left_rots = if cached.left_rotations.is_empty() { fallback_rotations(self, pending.old_id) } else { cached.left_rotations };
-                    let right_rots =
-                        if cached.right_rotations.is_empty() { fallback_rotations(self, pending.new_id) } else { cached.right_rotations };
-                    match self.session.resolve_nanodoc_diff_with_rotations(pending.old_id, pending.new_id, cached.data, &left_rots, &right_rots) {
-                        Ok(resolved) => {
-                            let left_view_rots = resolved.left_view_rotations.clone();
-                            let right_view_rots = resolved.right_view_rotations.clone();
-                            if !left_view_rots.is_empty()
-                                && self.nanodoc_document(pending.old_id).is_none()
-                                && let Some(old_slot) = self.view_slot_for(pending.old_id)
-                                && let Some(ov) = self.view_mut(old_slot)
-                            {
-                                ov.set_nanodoc_rotations(left_view_rots);
-                            }
-                            if !right_view_rots.is_empty()
-                                && self.nanodoc_document(pending.new_id).is_none()
-                                && let Some(new_slot) = self.view_slot_for(pending.new_id)
-                                && let Some(nv) = self.view_mut(new_slot)
-                            {
-                                nv.set_nanodoc_rotations(right_view_rots);
-                            }
-                            let count = resolved.items.iter().filter(|it| it.category != nanodoc_client::DiffCategory::Equal).count();
-                            let side_by_side = self.ctx.as_ref().is_none_or(|c| c.content_rect().width() >= 1000.0);
-                            let old_gen = self.session.get(pending.old_id).map_or(0, |d| d.edit_generation());
-                            let new_gen = self.session.get(pending.new_id).map_or(0, |d| d.edit_generation());
-                            let mut state = super::CompareState::new(
-                                pending.old_id,
-                                pending.new_id,
-                                CompareOutcome::NanoDoc(resolved),
-                                side_by_side,
-                                cached.source == "cache",
-                            )
-                            .with_generations(old_gen, new_gen);
-                            if count > 0 {
-                                state.selected = Some(0);
-                            }
-                            if self.views.iter().any(|v| v.id == host_id) {
-                                self.install_compare_state_for(host_id, pending.old_id, pending.new_id, state);
-                                if let Some(sess) = self.compare_session_for_host_mut(host_id) {
-                                    sess.error = None;
-                                    sess.drawer_open = true;
-                                }
-                                self.shade_compare_for(host_id);
-                                if count > 0 {
-                                    let old_slot = self.view_slot_for(pending.old_id);
-                                    let new_slot = self.view_slot_for(pending.new_id);
-                                    self.compare_select(host_id, 0, pending.old_id, pending.new_id, old_slot, new_slot);
-                                }
-                            } else if let Some(sess) = self.compare_session_for_host_mut(host_id) {
-                                sess.state = Some(state);
-                                sess.error = None;
-                                sess.drawer_open = true;
-                            }
-                            if self.active_ids().is_some_and(|(_, id)| id == host_id) {
-                                self.right = Some(RightPanel::Compare);
-                            }
-                            self.notify(if count == 0 {
-                                tl!("The text is the same").to_string()
-                            } else if count == 1 {
-                                tl!("1 difference found").to_string()
-                            } else {
-                                crate::i18n::fmt(tl!("{n} differences found"), &[("n", &count.to_string())])
-                            });
+                    if let Err(msg) = self.finish_nanodoc_compare_for(host_id, pending.old_id, pending.new_id, cached) {
+                        if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+                            sess.error = Some(CompareError { old: pending.old_id, new: pending.new_id, message: msg.clone() });
                         }
-                        Err(e) => {
-                            let msg = e.to_string();
-                            if let Some(sess) = self.compare_session_for_host_mut(host_id) {
-                                sess.error = Some(CompareError { old: pending.old_id, new: pending.new_id, message: msg.clone() });
-                            }
-                            self.notify(msg);
-                        }
-                    }
-                    if let Some(warning) = cached.warning {
-                        self.notify(warning);
+                        self.notify(msg);
                     }
                 }
                 Ok(Err(err)) => {

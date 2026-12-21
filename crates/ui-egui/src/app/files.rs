@@ -253,6 +253,49 @@ impl NanoPdfApp {
         self.finish_open(name, path, bytes.len(), prepared, activate).map(|_| ())
     }
 
+    pub(crate) fn next_recent_timestamp(&mut self) -> i64 {
+        let now = chrono::Utc::now().timestamp_millis();
+        let next = now.max(self.recent_clock.saturating_add(1)).max(1);
+        self.recent_clock = next;
+        next
+    }
+
+    /// Open a document tab specifically to host a comparison workspace, without polluting
+    /// the standalone `recent` files list or triggering a standalone NanoDoc OCR parse upload.
+    pub(crate) fn open_compare_host_bytes(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>) -> Result<DocId, String> {
+        let prepared = self.session.prepare_open(name, path.clone(), std::sync::Arc::new(bytes), None).map_err(|e| e.to_string())?;
+        let id = self.session.commit_open(prepared);
+        self.password_prompt = None;
+        self.session.set_reading_colors(id, self.reading_colors);
+        let doc = self.session.get(id).ok_or("the document could not be opened")?;
+        let view = DocView::new(id, &doc.info, self.view_defaults);
+        self.views.push(view);
+        self.active = Some(self.views.len() - 1);
+        self.sync_compare_right_panel();
+        self.all_tools_full = false;
+        self.apply_open_mode(true);
+        if let Some(p) = &path {
+            self.recent_check.opened(p);
+        }
+        self.clear_stale_doc_toast();
+        let out = self.session.take_js_output(id);
+        self.handle_js(id, out);
+        Ok(id)
+    }
+
+    fn apply_open_mode(&mut self, activate: bool) {
+        if activate && let Some(mode) = self.mode_override {
+            // Explicit mode options do not reset independent --tool / --left choices.
+            self.mode = mode;
+        } else if activate && self.mode != self.default_mode {
+            // Switch workspace like the mode bar, but a left panel the user (or `--left closed`)
+            // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
+            let left_open = self.left_open;
+            self.select_mode(self.default_mode);
+            self.left_open = left_open;
+        }
+    }
+
     fn finish_open(
         &mut self,
         name: &str,
@@ -314,16 +357,7 @@ impl NanoPdfApp {
         if activate {
             self.all_tools_full = false;
         }
-        if activate && let Some(mode) = self.mode_override {
-            // Explicit mode options do not reset independent --tool / --left choices.
-            self.mode = mode;
-        } else if activate && self.mode != self.default_mode {
-            // Switch workspace like the mode bar, but a left panel the user (or `--left closed`)
-            // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
-            let left_open = self.left_open;
-            self.select_mode(self.default_mode);
-            self.left_open = left_open;
-        }
+        self.apply_open_mode(activate);
         if let Some(p) = path {
             #[cfg(target_os = "macos")]
             macos_association::repair(std::path::Path::new(&p));
@@ -331,6 +365,8 @@ impl NanoPdfApp {
             self.recent_check.opened(&p);
             self.recent.insert(0, RecentFile { name: name.to_string(), path: p.clone(), pages, size });
             self.recent.truncate(self.recent_limit);
+            let ts = self.next_recent_timestamp();
+            self.recent_timestamps.insert(p.clone(), ts);
             #[cfg(not(target_arch = "wasm32"))]
             self.start_nanodoc_parse(id, &p);
         }
