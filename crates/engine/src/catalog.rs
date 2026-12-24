@@ -560,8 +560,8 @@ pub struct ToolCategory {
 }
 
 pub static TOOL_CATEGORIES: &[ToolCategory] = &[
+    ToolCategory { label: "Review & Compare", groups: &["compare", "comment", "stamp", "measure"] },
     ToolCategory { label: "Create & Edit", groups: &["create", "edit", "export", "combine", "organize", "scan", "compress"] },
-    ToolCategory { label: "Review & Compare", groups: &["comment", "stamp", "compare", "measure"] },
     ToolCategory { label: "Forms & Signatures", groups: &["fill_sign", "form", "certificate"] },
     ToolCategory { label: "Protect & Standardize", groups: &["protect", "redact", "accessibility", "standards", "print_production"] },
     ToolCategory { label: "Customize & Automate", groups: &["actions", "javascript", "search_index", "ai"] },
@@ -655,5 +655,6 @@ mod tests {
     fn nanodoc_compare_is_first_in_all_tools() {
         assert_eq!(TOOL_GROUPS[0].id, "compare");
         assert_eq!(TOOL_GROUPS[0].label, "NanoDoc Document Compare");
+        assert_eq!(TOOL_CATEGORIES[0].groups[0], "compare");
     }
 }

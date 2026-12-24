@@ -383,7 +383,7 @@ impl NanoPdfApp {
         {
             let title = if recursive { tl!("Add folder and subfolders") } else { tl!("Add folder") };
             let dialog = rfd::AsyncFileDialog::new().set_title(title);
-            self.ask_one(crate::pickers::Ask::Folder(dialog), None, move |app, dir| app.add_folder_to_combine(&dir, recursive));
+            self.ask_one_or_focus(crate::pickers::Ask::Folder(dialog), None, move |app, dir| app.add_folder_to_combine(&dir, recursive));
         }
         #[cfg(target_arch = "wasm32")]
         let _ = recursive;

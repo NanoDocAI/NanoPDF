@@ -31,7 +31,9 @@ pub fn right_panel(app: &mut NanoPdfApp, ui: &mut egui::Ui) {
     let compare_host_name = compare_host.and_then(|hid| app.session.get(hid).map(|d| d.name.clone()));
     let compare_freshness = compare_host.map_or(Default::default(), |hid| app.compare_freshness_for(hid));
     #[cfg(not(target_arch = "wasm32"))]
-    let compare_pending = compare_session_idx.and_then(|si| app.compare_sessions.get(si)).is_some_and(|s| s.host_id == id && s.pending.is_some());
+    let compare_pending = compare_session_idx
+        .and_then(|si| app.compare_sessions.get(si))
+        .is_some_and(|s| s.host_id == id && (s.pending.is_some() || s.pending_local.is_some()));
     #[cfg(target_arch = "wasm32")]
     let compare_pending = false;
     {

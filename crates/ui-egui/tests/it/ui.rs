@@ -145,6 +145,14 @@ fn expanded_all_tools_lists_every_tool_by_category_and_searches() {
     for g in nanopdf_engine::catalog::TOOL_GROUPS {
         assert!(h.query_all_by_label(g.label).count() >= 1, "tool {} missing from the expanded view", g.label);
     }
+    let compare_tile = h.get_by_label("NanoDoc Document Compare").rect();
+    let comment_tile = h.get_by_label("Add comments").rect();
+    let create_tile = h.get_by_label("Create a PDF").rect();
+    assert!(
+        compare_tile.right() <= comment_tile.left(),
+        "NanoDoc Document Compare {compare_tile:?} must be first in its row before {comment_tile:?}"
+    );
+    assert!(compare_tile.bottom() <= create_tile.top(), "NanoDoc Document Compare {compare_tile:?} must appear above {create_tile:?}");
     // An item name finds its tool; the other categories drop out.
     h.state_mut().all_tools_query = "rotate".into();
     h.run_steps(3);

@@ -292,6 +292,8 @@ pub struct NanoPdfApp {
     nanodoc_cache_sources: std::collections::HashMap<DocId, &'static str>,
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_cache_action: Option<app::nanodoc::PendingNanoDocCacheClear>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) orphaned_compare_jobs: Vec<workflows::compare_ui::PendingCompare>,
     pub views: Vec<DocView>,
     pub(crate) closed_tabs: Vec<String>,
     /// `None` shows the Home tab.
@@ -554,6 +556,8 @@ pub struct NanoPdfApp {
     /// Compare files: the chosen older document, dialog draft, and active comparison sessions.
     pub compare_old: Option<DocId>,
     pub compare_draft: compare_ui::CompareDialogDraft,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pending_compare_open: Option<compare_ui::PendingCompareOpen>,
     pub compare_sessions: Vec<compare_ui::CompareSession>,
     pub(crate) compare_panel_tab: Option<DocId>,
     /// The JavaScript console and the Document JavaScripts draft.

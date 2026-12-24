@@ -20,7 +20,9 @@ mod worker;
 
 pub use dialog::{CompareDialogDraft, CompareSource};
 #[cfg(not(target_arch = "wasm32"))]
-pub use worker::{CompareError, PendingCompare};
+pub(crate) use worker::PendingCompareOpen;
+#[cfg(not(target_arch = "wasm32"))]
+pub use worker::{CompareError, PendingCompare, PendingLocalCompare};
 
 /// Visual differences are shaded orange.
 pub const VISUAL: Color32 = Color32::from_rgb(0xF0, 0x8C, 0x1A);
@@ -71,6 +73,9 @@ pub(crate) struct CompareWorkspace {
     pub(crate) right: crate::canvas::ViewSlot,
 }
 
+/// Stored `(old, new)` pre-compare `(Fit, zoom)` pairs while a comparison is transitioning.
+pub(crate) type PreCompareZoom = (Option<(crate::canvas::Fit, f32)>, Option<(crate::canvas::Fit, f32)>);
+
 /// One active, pending, or failed comparison session anchored to a host tab (`host_id`).
 pub struct CompareSession {
     pub host_id: DocId,
@@ -81,7 +86,12 @@ pub struct CompareSession {
     #[cfg(not(target_arch = "wasm32"))]
     pub pending: Option<PendingCompare>,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) detached_pending: Vec<PendingCompare>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pending_local: Option<PendingLocalCompare>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub error: Option<CompareError>,
+    pub pre_compare_zoom: Option<PreCompareZoom>,
     pub drawer_open: bool,
     pub nanodoc_enabled: bool,
     pub pending_login_enable: bool,
@@ -98,7 +108,12 @@ impl CompareSession {
             #[cfg(not(target_arch = "wasm32"))]
             pending: None,
             #[cfg(not(target_arch = "wasm32"))]
+            detached_pending: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_local: None,
+            #[cfg(not(target_arch = "wasm32"))]
             error: None,
+            pre_compare_zoom: None,
             drawer_open: true,
             nanodoc_enabled: false,
             pending_login_enable: false,
@@ -106,12 +121,13 @@ impl CompareSession {
     }
 
     /// Whether `id` participates in this comparison session as its host, either compared side,
-    /// companion document, pending cloud job, or retained error pair.
+    /// companion document, pending cloud/local job, or retained error pair.
     pub fn involves(&self, id: DocId) -> bool {
         let state_match = self.state.as_ref().is_some_and(|s| s.old == id || s.new == id);
         let comp_match = self.companion.as_ref().is_some_and(|c| c.doc_id == id);
         #[cfg(not(target_arch = "wasm32"))]
         let pending_or_err = self.pending.as_ref().is_some_and(|p| p.old_id == id || p.new_id == id)
+            || self.pending_local.as_ref().is_some_and(|p| p.old_id == id || p.new_id == id)
             || self.error.as_ref().is_some_and(|e| e.old == id || e.new == id);
         #[cfg(target_arch = "wasm32")]
         let pending_or_err = false;
@@ -358,14 +374,32 @@ pub(crate) fn side_page_bar_update(
     let mut jump_to: Option<usize> = None;
     let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(footer).id_salt(("compare-footer-ui", is_left, view_id.0)));
     bar.set_clip_rect(footer);
+    let font = crate::theme::regular(11.5);
+    let total_text = format!("/ {total}");
+    let total_w = crate::widgets::text_width(&bar, &total_text, &font);
+    let input_w = crate::widgets::counter_input_width(&bar, total, buf, &font, 18.0, 36.0);
     bar.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let right_reserved = 8.0 + total_w + gap + input_w + 12.0;
+        let name_max_w = (footer.width() - right_reserved - 8.0).max(0.0);
         ui.add_space(8.0);
-        ui.add(egui::Label::new(egui::RichText::new(file_name).small().color(t.text_muted)).truncate());
+        ui.allocate_ui_with_layout(vec2(name_max_w, footer.height()), Layout::left_to_right(Align::Center), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(file_name).font(font.clone()).color(t.text_muted)).truncate());
+        });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("/ {total}")).small().color(t.text_muted));
+            ui.label(egui::RichText::new(&total_text).font(font.clone()).color(t.text_muted));
+            ui.spacing_mut().interact_size.y = 18.0;
             let resp = ui
-                .add_sized(vec2(36.0, 18.0), egui::TextEdit::singleline(buf).id(input_id).align(egui::Align2::CENTER_CENTER))
+                .add_sized(
+                    vec2(input_w, 18.0),
+                    egui::TextEdit::singleline(buf)
+                        .id(input_id)
+                        .font(font)
+                        .margin(egui::Margin::symmetric(4, 1))
+                        .desired_width(input_w)
+                        .align(egui::Align2::CENTER_CENTER),
+                )
                 .accessible_name(format!("{}: {file_name}", tl!("Current page")));
             if resp.lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -449,6 +483,7 @@ impl NanoPdfApp {
             session.state = Some(state);
             self.compare_sessions.push(session);
         }
+        self.shade_compare_for(host_id);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -695,7 +730,12 @@ impl NanoPdfApp {
     /// Clear active comparison results, overlays, and restored pre-compare zooms on open tabs
     /// for `host_id` without closing its companion document or removing its session.
     pub(super) fn clear_compare_results_for(&mut self, host_id: DocId) {
-        let state = self.compare_session_for_host_mut(host_id).and_then(|s| s.state.take());
+        let state = self.compare_session_for_host_mut(host_id).and_then(|s| {
+            if s.state.is_some() {
+                s.pre_compare_zoom = None;
+            }
+            s.state.take()
+        });
         if let Some(s) = state {
             let restore_new = (s.side_by_side || host_id != s.new).then_some(s.pre_compare_new_zoom).flatten();
             let restore_old = s.pre_compare_old_zoom;
@@ -723,7 +763,8 @@ impl NanoPdfApp {
     pub(crate) fn clear_compare_session(&mut self, host_id: DocId) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.cancel_pending_compare_for(host_id);
+            self.cancel_pending_local_compare_for(host_id);
+            self.orphan_pending_cloud_compares_for(host_id);
             if let Some(sess) = self.compare_session_for_host_mut(host_id) {
                 sess.error = None;
             }
@@ -733,6 +774,16 @@ impl NanoPdfApp {
             return;
         };
         let session = self.compare_sessions.remove(pos);
+        if let Some((old_zoom, new_zoom)) = session.pre_compare_zoom {
+            for (doc_id, restore) in [(session.new_id, new_zoom), (session.old_id, old_zoom)] {
+                if let Some((fit, zoom)) = restore
+                    && let Some(slot) = self.view_slot_for(doc_id)
+                    && let Some(view) = self.view_mut(slot)
+                {
+                    restore_view_zoom(view, fit, zoom);
+                }
+            }
+        }
         let touches_active = self.active_ids().is_some_and(|(_, active)| active == host_id || session.involves(active));
         if let Some(comp) = session.companion {
             if self.compare_old == Some(comp.doc_id) {
@@ -874,9 +925,11 @@ pub(crate) fn side_by_side_slots(app: &NanoPdfApp, index: usize) -> Option<(crat
         return (old != new).then_some((old, new));
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(pending) = session.pending.as_ref() {
-        let old = app.view_slot_for(pending.old_id)?;
-        let new = app.view_slot_for(pending.new_id)?;
+    if let Some((old_id, new_id)) =
+        session.pending.as_ref().map(|p| (p.old_id, p.new_id)).or_else(|| session.pending_local.as_ref().map(|p| (p.old_id, p.new_id)))
+    {
+        let old = app.view_slot_for(old_id)?;
+        let new = app.view_slot_for(new_id)?;
         return (old != new).then_some((old, new));
     }
     None

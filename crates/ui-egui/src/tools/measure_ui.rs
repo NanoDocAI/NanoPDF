@@ -614,7 +614,7 @@ fn export_csv(app: &mut NanoPdfApp) {
                     Some(path) => write(app, path),
                     None => {
                         let dialog = rfd::AsyncFileDialog::new().set_file_name("measurements.csv").add_filter("CSV", &["csv"]);
-                        app.ask_one(crate::pickers::Ask::Save(dialog), None, write);
+                        app.ask_one_or_focus(crate::pickers::Ask::Save(dialog), None, write);
                     }
                 }
             }

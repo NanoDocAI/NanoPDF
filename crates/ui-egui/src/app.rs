@@ -164,6 +164,10 @@ impl NanoPdfApp {
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache_action: None,
             #[cfg(not(target_arch = "wasm32"))]
+            orphaned_compare_jobs: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_compare_open: None,
+            #[cfg(not(target_arch = "wasm32"))]
             next_open_token: 0,
             #[cfg(not(target_arch = "wasm32"))]
             launch_layout: None,

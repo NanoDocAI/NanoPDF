@@ -269,7 +269,7 @@ impl NanoPdfApp {
                 Some(d) => start(self, d.into(), true),
                 None => {
                     let dialog = rfd::AsyncFileDialog::new().set_title(tl!("Choose a folder for the exported files").to_string());
-                    self.ask_one(crate::pickers::Ask::Folder(dialog), None, move |app, dir| start(app, dir, false));
+                    self.ask_one_or_focus(crate::pickers::Ask::Folder(dialog), None, move |app, dir| start(app, dir, false));
                 }
             }
         }

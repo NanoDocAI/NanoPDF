@@ -262,13 +262,20 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn reparse_nanodoc_current_file(&mut self) -> Result<(), String> {
-        let (_, id) = self.active_ids().ok_or_else(|| tl!("Open a PDF first.").to_owned())?;
-        if !self.nanodoc_enabled_for(id) {
+        let (index, id) = self.active_ids().ok_or_else(|| tl!("Open a PDF first.").to_owned())?;
+        let signed_in = self.nanodoc_account_ui.signed_in();
+        if !self.nanodoc_settings.is_enabled() && !signed_in {
             return Err(tl!("Enable NanoDoc enhancement first.").to_owned());
         }
         let source = self.session.get(id).ok_or_else(|| tl!("The current PDF is unavailable.").to_owned())?;
         if source.dirty {
             return Err(tl!("Save the current file before reparsing with NanoDoc.").to_owned());
+        }
+        if !self.nanodoc_settings.is_enabled() && !self.enable_signed_in_nanodoc_account() {
+            return Err(tl!("Enable NanoDoc enhancement first.").to_owned());
+        }
+        if let Some(view) = self.views.get_mut(index) {
+            view.nanodoc_enabled = true;
         }
         self.start_nanodoc_parse_cached(id, true);
         Ok(())
@@ -289,7 +296,7 @@ impl NanoPdfApp {
             .nanodoc_account_ui
             .account
             .as_ref()
-            .filter(|account| account.signed_in())
+            .filter(|account| account.signed_in() && !account.cache_scope().is_empty())
             .map(|account| (account.compare_settings().base_url, account.cache_scope().to_owned()))
             .unwrap_or_else(|| {
                 (self.nanodoc_settings.base_url.clone(), nanodoc_client::NanoDocCache::credential_scope(&self.nanodoc_settings.access_token))
@@ -314,6 +321,29 @@ impl NanoPdfApp {
             ClearCacheTarget::Compare { .. } if compare_bytes.is_some() => target,
             _ => ClearCacheTarget::All,
         };
+        match actual_target {
+            ClearCacheTarget::Compare { host_id } => {
+                if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+                    for pending in sess.detached_pending.drain(..) {
+                        pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                if let Some((old_bytes, new_bytes)) = &compare_bytes {
+                    self.cancel_orphaned_compare_for_bytes(old_bytes, new_bytes);
+                }
+            }
+            ClearCacheTarget::All => {
+                for sess in &mut self.compare_sessions {
+                    for pending in sess.detached_pending.drain(..) {
+                        pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                for pending in self.orphaned_compare_jobs.drain(..) {
+                    pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            ClearCacheTarget::Document(_) => {}
+        }
         match std::thread::Builder::new().name("nanodoc-cache-clear".into()).spawn(move || {
             let res = if let Some(bytes) = doc_bytes {
                 cache.clear_entry(&base_url, &bytes, &scope)

@@ -177,12 +177,36 @@ impl NanoPdfApp {
             _ => None,
         };
         let ask = if multiple { Ask::Files(dialog) } else { Ask::File(dialog) };
-        self.ask(ask, target, move |app, paths| match pick_for {
+        self.ask_or_focus(ask, target, move |app, paths| match pick_for {
             PickFor::Open => paths.iter().for_each(|p| {
                 app.open_path(&p.to_string_lossy());
             }),
             PickFor::Files(purpose) => app.use_paths(purpose, &paths),
         });
+    }
+
+    /// Bring an already-open native file picker back to the front instead of queueing a duplicate
+    /// dialog or showing a toast when an interactive file-browser button is clicked again.
+    pub(crate) fn ask_or_focus(
+        &mut self,
+        ask: Ask,
+        target: Option<DocId>,
+        then: impl FnOnce(&mut NanoPdfApp, Vec<PathBuf>) + Send + 'static,
+    ) -> bool {
+        if self.pickers.pending() {
+            focus_showing_picker();
+            return true;
+        }
+        self.ask(ask, target, then)
+    }
+
+    /// [`Self::ask_or_focus`] for one path: `then` gets the first chosen path.
+    pub(crate) fn ask_one_or_focus(&mut self, ask: Ask, target: Option<DocId>, then: impl FnOnce(&mut NanoPdfApp, PathBuf) + Send + 'static) -> bool {
+        self.ask_or_focus(ask, target, move |app, paths| {
+            if let Some(path) = paths.into_iter().next() {
+                then(app, path);
+            }
+        })
     }
 
     /// Show `ask` without blocking the frame, and call `then` with the chosen paths on a later
@@ -289,6 +313,72 @@ impl NanoPdfApp {
             self.show_picker(ask, target, then);
         }
     }
+}
+
+/// Bring an already-open native file picker window back in front of the main window.
+#[cfg(windows)]
+fn focus_showing_picker() -> bool {
+    let current_pid = winsafe::GetCurrentProcessId();
+    let cur_tid = winsafe::GetCurrentThreadId();
+    let mut dialog: Option<winsafe::HWND> = None;
+    let mut fallback: Option<winsafe::HWND> = None;
+    let _ = winsafe::EnumWindows(|hwnd| {
+        let (tid, pid) = hwnd.GetWindowThreadProcessId();
+        if pid != current_pid || !hwnd.IsWindowVisible() {
+            return true;
+        }
+        let is_dialog = hwnd.GetClassName().is_ok_and(|cls| cls == "#32770");
+        let is_other_thread_titled = !is_dialog && fallback.is_none() && tid != cur_tid && !hwnd.GetWindowText().unwrap_or_default().is_empty();
+        if is_dialog {
+            let active = hwnd.GetLastActivePopup().filter(|p| p.IsWindowVisible()).unwrap_or(hwnd);
+            dialog = Some(active);
+            return false;
+        }
+        if is_other_thread_titled {
+            let active = hwnd.GetLastActivePopup().filter(|p| p.IsWindowVisible()).unwrap_or(hwnd);
+            fallback = Some(active);
+        }
+        true
+    });
+    let Some(dlg) = dialog.or(fallback) else {
+        return false;
+    };
+    let (dlg_tid, _) = dlg.GetWindowThreadProcessId();
+    let _ = winsafe::AllowSetForegroundWindow(Some(current_pid));
+    let attached = dlg_tid != cur_tid && winsafe::AttachThreadInput(cur_tid, dlg_tid, true).is_ok();
+    if dlg.IsIconic() {
+        let _ = dlg.ShowWindow(winsafe::co::SW::RESTORE);
+    }
+    let _ = dlg.BringWindowToTop();
+    let _ = dlg.SetForegroundWindow();
+    if attached {
+        let _ = winsafe::AttachThreadInput(cur_tid, dlg_tid, false);
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn focus_showing_picker() -> bool {
+    use objc2::ClassType;
+    use objc2_foundation::NSObjectProtocol;
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    for win in app.windows() {
+        if win.isVisible() && win.isKindOfClass(objc2_app_kit::NSSavePanel::class()) {
+            app.activate();
+            win.orderFrontRegardless();
+            win.makeKeyAndOrderFront(None);
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn focus_showing_picker() -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -511,5 +601,56 @@ mod tests {
         let toast = app.toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
         assert!(toast.contains("internal error"), "the user is told: {toast:?}");
         assert!(!app.pickers.showing.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn reclicking_interactive_picker_focuses_without_queuing_or_toasting() {
+        let mut app = NanoPdfApp::new();
+        app.pick_override = Some(vec!["first.pdf".into()]);
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let first = got.clone();
+        assert!(app.ask_or_focus(Ask::File(rfd::AsyncFileDialog::new()), None, move |_, paths| {
+            first.lock().unwrap().extend(paths);
+        }));
+        assert!(app.pickers.pending());
+        // Simulate re-clicking Browse / Open while the first picker is still open.
+        let second = got.clone();
+        assert!(app.ask_or_focus(Ask::File(rfd::AsyncFileDialog::new()), None, move |_, paths| {
+            second.lock().unwrap().extend(paths);
+        }));
+        assert!(app.toast.is_none(), "must not show the 'Another file dialog is still open' toast");
+        assert!(app.pickers.waiting.is_empty(), "must not queue a duplicate waiting picker");
+        app.process_picked();
+        assert_eq!(*got.lock().unwrap(), vec![PathBuf::from("first.pdf")]);
+        assert!(!app.pickers.pending());
+    }
+
+    #[test]
+    fn clicking_compare_browse_while_picker_is_showing_does_not_toast_or_queue() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let s = nanopdf_engine::Session::new();
+        let pdf = s.create_from_text("t", "Compare browse target").unwrap().to_vec();
+        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_cc| {
+            let mut app = NanoPdfApp::new();
+            app.set_option("language", "en").unwrap();
+            app.open_bytes("doc.pdf", None, pdf.clone()).unwrap();
+            app
+        });
+        h.run_steps(2);
+        assert!(h.state_mut().execute("doc.compare"));
+        h.run_steps(2);
+
+        // Simulate an already-open OS file dialog (e.g. obscured behind the main window).
+        h.state_mut().pickers.showing.store(true, Ordering::SeqCst);
+        let browse: Vec<_> = h.get_all_by_label("Browse…").collect();
+        assert_eq!(browse.len(), 2);
+        browse[0].click();
+        h.run_steps(2);
+
+        assert!(h.state().toast.is_none(), "must not show waiting toast when re-clicking Browse");
+        assert!(h.state().pickers.waiting.is_empty(), "must not queue a duplicate waiting picker");
+        assert!(h.state().pickers.pending(), "existing open picker remains active until user closes it");
     }
 }

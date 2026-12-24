@@ -2,7 +2,6 @@
 //! properties"): Appearance (colour, fill, opacity, line thickness, note icon), General (author,
 //! subject, modified) and Review History (status changes), with Acrobat's Locked box.
 
-use egui::{Align, Layout};
 use nanopdf_engine::{CommentProps, Edit, LineEnding, NoteIcon};
 
 use crate::comments::swatch_grid;
@@ -56,7 +55,7 @@ impl NanoPdfApp {
                 // Attached on a later frame, and only to the document it was started on.
                 let target = self.active_ids().map(|(_, id)| id);
                 let dialog = rfd::AsyncFileDialog::new().set_title(tl!("Attach a file"));
-                self.ask_one(crate::pickers::Ask::File(dialog), target, move |app, p| match std::fs::read(&p) {
+                self.ask_one_or_focus(crate::pickers::Ask::File(dialog), target, move |app, p| match std::fs::read(&p) {
                     Ok(data) => {
                         app.add_attachment_comment(page, at, p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), data)
                     }
@@ -293,7 +292,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens) -> (bool
         ui.add_enabled(defaultable, widgets::checkbox(&mut d.make_default, tl!("Make Properties Default")));
     });
     let (mut apply, mut cancel) = (false, false);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if widgets::pill_button(ui, tl!("OK"), true).clicked() {
             apply = true;
         }

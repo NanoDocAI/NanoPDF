@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nanopdf_cos::ObjRef;
 
@@ -35,6 +36,138 @@ pub fn colour(kind: Kind) -> crate::Rgb {
     }
 }
 
+/// Snapshot of two open documents for running local text + visual comparison off the UI thread.
+#[derive(Clone)]
+pub struct LocalCompareJob {
+    pub old_bytes: Arc<Vec<u8>>,
+    pub old_password: Option<String>,
+    pub old_info: nanopdf_render::DocInfo,
+    pub old_generation: u64,
+    pub new_bytes: Arc<Vec<u8>>,
+    pub new_password: Option<String>,
+    pub new_info: nanopdf_render::DocInfo,
+    pub new_generation: u64,
+}
+
+/// Result of a completed [`LocalCompareJob`].
+#[derive(Clone, Debug)]
+pub struct LocalCompareOutput {
+    pub comparison: Comparison,
+    pub visual: Vec<(usize, [f64; 4])>,
+    pub old_generation: u64,
+    pub new_generation: u64,
+}
+
+struct SnapshotRef<'a> {
+    bytes: Arc<Vec<u8>>,
+    password: Option<&'a str>,
+    info: &'a nanopdf_render::DocInfo,
+}
+
+fn words_from_snapshot(side: SnapshotRef<'_>, cancel: Option<&AtomicBool>, mut on_page: impl FnMut()) -> Option<Vec<nanopdf_compare::Word>> {
+    let config = nanopdf_render::RenderConfig { password: side.password.map(Arc::from), ..Default::default() };
+    let mut r = nanopdf_render::PageRenderer::new(side.bytes, config);
+    let mut out = Vec::new();
+    for (page, info) in side.info.pages.iter().enumerate() {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let res = r.render(nanopdf_render::RenderRequest { page, kind: nanopdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
+        if let Some(t) = res.text {
+            out.extend(crate::js::page_words(&t, info).into_iter().map(|(text, rect)| nanopdf_compare::Word { text, page, rect }));
+        }
+        on_page();
+    }
+    Some(out)
+}
+
+fn visual_from_snapshot(
+    old: SnapshotRef<'_>,
+    new: SnapshotRef<'_>,
+    dpi: f32,
+    cancel: Option<&AtomicBool>,
+    mut on_page: impl FnMut(),
+) -> Option<Vec<(usize, [f64; 4])>> {
+    let make_renderer = |side: &SnapshotRef<'_>| {
+        nanopdf_render::PageRenderer::new(
+            side.bytes.clone(),
+            nanopdf_render::RenderConfig { password: side.password.map(Arc::from), ..Default::default() },
+        )
+    };
+    let (mut ra, mut rb) = (make_renderer(&old), make_renderer(&new));
+    let scale = dpi.clamp(18.0, 150.0) / 72.0;
+    let mut out = Vec::new();
+    for (page, info) in new.info.pages.iter().enumerate().take(old.info.pages.len()) {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let req = nanopdf_render::RenderRequest { page, scale, ..Default::default() };
+        let (x, y) = (ra.render(req), rb.render(req));
+        if x.error.is_none() && y.error.is_none() {
+            let s = y.width as f32 / info.width.max(1e-3);
+            for r in nanopdf_compare::visual_regions((&y.rgba, y.width, y.height), (&x.rgba, x.width, x.height), 24) {
+                let p = info.view_to_user(r[0] as f32 / s, r[1] as f32 / s);
+                let q = info.view_to_user(r[2] as f32 / s, r[3] as f32 / s);
+                out.push((page, [p[0].min(q[0]) as f64, p[1].min(q[1]) as f64, p[0].max(q[0]) as f64, p[1].max(q[1]) as f64]));
+            }
+        }
+        on_page();
+    }
+    Some(out)
+}
+
+impl LocalCompareJob {
+    /// Total page work units across text extraction and visual rendering.
+    pub fn total_steps(&self) -> usize {
+        let old_pages = self.old_info.pages.len();
+        let new_pages = self.new_info.pages.len();
+        old_pages + new_pages + old_pages.min(new_pages)
+    }
+
+    /// Run word diff and 72-DPI visual diff, checking `cancel` between pages and reporting progress.
+    pub fn run_with_progress(&self, cancel: Option<&AtomicBool>, mut on_progress: impl FnMut(usize, usize)) -> Result<LocalCompareOutput, EditError> {
+        let total = self.total_steps().max(1);
+        let mut done = 0usize;
+        let run = || -> Result<LocalCompareOutput, EditError> {
+            let old_words = words_from_snapshot(
+                SnapshotRef { bytes: self.old_bytes.clone(), password: self.old_password.as_deref(), info: &self.old_info },
+                cancel,
+                || {
+                    done += 1;
+                    on_progress(done, total);
+                },
+            )
+            .ok_or(EditError::Cancelled)?;
+            let new_words = words_from_snapshot(
+                SnapshotRef { bytes: self.new_bytes.clone(), password: self.new_password.as_deref(), info: &self.new_info },
+                cancel,
+                || {
+                    done += 1;
+                    on_progress(done, total);
+                },
+            )
+            .ok_or(EditError::Cancelled)?;
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(EditError::Cancelled);
+            }
+            let comparison = nanopdf_compare::compare(&old_words, &new_words);
+            let visual = visual_from_snapshot(
+                SnapshotRef { bytes: self.old_bytes.clone(), password: self.old_password.as_deref(), info: &self.old_info },
+                SnapshotRef { bytes: self.new_bytes.clone(), password: self.new_password.as_deref(), info: &self.new_info },
+                72.0,
+                cancel,
+                || {
+                    done += 1;
+                    on_progress(done, total);
+                },
+            )
+            .ok_or(EditError::Cancelled)?;
+            Ok(LocalCompareOutput { comparison, visual, old_generation: self.old_generation, new_generation: self.new_generation })
+        };
+        crate::guard(run).map_err(EditError::Invalid)?
+    }
+}
+
 impl crate::Document {
     /// Standards ▸ Verify PDF/A: the rules the document breaks for `level`.
     pub fn pdfa_verify(&self, level: nanopdf_preflight::Level) -> Vec<nanopdf_preflight::Issue> {
@@ -48,20 +181,30 @@ impl crate::Document {
 
     /// Every word of the document in reading order, with page and box.
     pub fn words(&self) -> Vec<nanopdf_compare::Word> {
-        let config = nanopdf_render::RenderConfig { password: self.password.as_deref().map(Arc::from), ..Default::default() };
-        let mut r = nanopdf_render::PageRenderer::new(self.bytes.clone(), config);
-        let mut out = Vec::new();
-        for (page, info) in self.info.pages.iter().enumerate() {
-            let res = r.render(nanopdf_render::RenderRequest { page, kind: nanopdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
-            if let Some(t) = res.text {
-                out.extend(crate::js::page_words(&t, info).into_iter().map(|(text, rect)| nanopdf_compare::Word { text, page, rect }));
-            }
-        }
-        out
+        words_from_snapshot(SnapshotRef { bytes: self.bytes.clone(), password: self.password.as_deref(), info: &self.info }, None, || {})
+            .unwrap_or_default()
     }
 }
 
 impl Session {
+    /// Prepare a self-contained snapshot job for running local comparison off the UI thread.
+    pub fn local_compare_job(&self, old: DocId, new: DocId) -> Result<LocalCompareJob, EditError> {
+        let a = self.get(old).ok_or(EditError::NoDocument)?;
+        let b = self.get(new).ok_or(EditError::NoDocument)?;
+        a.check_copying()?;
+        b.check_copying()?;
+        Ok(LocalCompareJob {
+            old_bytes: a.bytes.clone(),
+            old_password: a.password.clone(),
+            old_info: a.info.clone(),
+            old_generation: a.edit_generation(),
+            new_bytes: b.bytes.clone(),
+            new_password: b.password.clone(),
+            new_info: b.info.clone(),
+            new_generation: b.edit_generation(),
+        })
+    }
+
     /// Compare files: the text differences from document `old` to document `new`. The result
     /// carries both documents' text, so both must allow copying it.
     pub fn compare(&self, old: DocId, new: DocId) -> Result<Comparison, EditError> {
@@ -77,29 +220,14 @@ impl Session {
     pub fn compare_visual(&self, old: DocId, new: DocId, dpi: f32) -> Result<Vec<(usize, [f64; 4])>, EditError> {
         let a = self.get(old).ok_or(EditError::NoDocument)?;
         let b = self.get(new).ok_or(EditError::NoDocument)?;
-        let renderer = |d: &crate::Document| {
-            nanopdf_render::PageRenderer::new(
-                d.bytes.clone(),
-                nanopdf_render::RenderConfig { password: d.password.as_deref().map(Arc::from), ..Default::default() },
-            )
-        };
-        let (mut ra, mut rb) = (renderer(a), renderer(b));
-        let scale = dpi.clamp(18.0, 150.0) / 72.0;
-        let mut out = Vec::new();
-        for (page, info) in b.info.pages.iter().enumerate().take(a.info.pages.len()) {
-            let req = nanopdf_render::RenderRequest { page, scale, ..Default::default() };
-            let (x, y) = (ra.render(req), rb.render(req));
-            if x.error.is_some() || y.error.is_some() {
-                continue;
-            }
-            let s = y.width as f32 / info.width.max(1e-3);
-            for r in nanopdf_compare::visual_regions((&y.rgba, y.width, y.height), (&x.rgba, x.width, x.height), 24) {
-                let p = info.view_to_user(r[0] as f32 / s, r[1] as f32 / s);
-                let q = info.view_to_user(r[2] as f32 / s, r[3] as f32 / s);
-                out.push((page, [p[0].min(q[0]) as f64, p[1].min(q[1]) as f64, p[0].max(q[0]) as f64, p[1].max(q[1]) as f64]));
-            }
-        }
-        Ok(out)
+        Ok(visual_from_snapshot(
+            SnapshotRef { bytes: a.bytes.clone(), password: a.password.as_deref(), info: &a.info },
+            SnapshotRef { bytes: b.bytes.clone(), password: b.password.as_deref(), info: &b.info },
+            dpi,
+            None,
+            || {},
+        )
+        .unwrap_or_default())
     }
 
     /// The compare report as a new PDF (not opened).

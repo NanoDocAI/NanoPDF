@@ -138,10 +138,10 @@ pub(crate) fn panel(ui: &mut egui::Ui, t: &Tokens, state: &mut Option<CompareSta
     let is_nanodoc = matches!(s.outcome, CompareOutcome::NanoDoc(_));
     let default_row_h = if is_nanodoc { 104.0 } else { 52.0 };
     let avail_w = ui.available_width().max(1.0);
-    if s.drawer_heights.len() != filtered.len() || (avail_w - s.drawer_last_width).abs() > 4.0 {
+    if s.drawer_heights.len() != filtered.len() {
         s.drawer_heights = vec![default_row_h; filtered.len()];
-        s.drawer_last_width = avail_w;
     }
+    s.drawer_last_width = avail_w;
     let mut offsets = Vec::with_capacity(filtered.len() + 1);
     offsets.push(0.0_f32);
     for &h in &s.drawer_heights {
@@ -187,8 +187,8 @@ pub(crate) fn panel(ui: &mut egui::Ui, t: &Tokens, state: &mut Option<CompareSta
 
     let scroll_out = scroll.show_viewport(ui, |ui, viewport| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let start = offsets.partition_point(|&off| off <= viewport.min.y).saturating_sub(3);
-        let end = (offsets.partition_point(|&off| off < viewport.max.y) + 3).min(filtered.len());
+        let start = offsets.partition_point(|&off| off <= viewport.min.y).saturating_sub(6);
+        let end = (offsets.partition_point(|&off| off < viewport.max.y) + 6).min(filtered.len());
 
         let top_pad = offsets.get(start).copied().unwrap_or(0.0);
         if top_pad > 0.0 {
@@ -225,7 +225,7 @@ pub(crate) fn panel(ui: &mut egui::Ui, t: &Tokens, state: &mut Option<CompareSta
                         })
                         .inner
                     });
-                    if r.inner.clicked() {
+                    if r.inner.clicked() && !selected {
                         action = Some(PanelAction::Select(idx));
                     }
                     r.response.rect.height()
@@ -278,7 +278,7 @@ pub(crate) fn panel(ui: &mut egui::Ui, t: &Tokens, state: &mut Option<CompareSta
                             .response
                             .interact(egui::Sense::click())
                     });
-                    if r.inner.clicked() {
+                    if r.inner.clicked() && !selected {
                         action = Some(PanelAction::Select(idx));
                     }
                     r.response.rect.height()

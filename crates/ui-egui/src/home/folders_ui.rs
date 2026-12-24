@@ -186,7 +186,7 @@ impl NanoPdfApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let dialog = rfd::AsyncFileDialog::new().set_title(tl!("Pin a folder to Home").to_string());
-            self.ask_one(crate::pickers::Ask::Folder(dialog), None, |app, dir| {
+            self.ask_one_or_focus(crate::pickers::Ask::Folder(dialog), None, |app, dir| {
                 app.pin_folder(&dir.to_string_lossy());
             });
         }
