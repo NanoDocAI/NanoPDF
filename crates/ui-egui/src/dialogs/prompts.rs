@@ -1,4 +1,4 @@
-use super::{Align, CloseRequest, Layout, NanoPdfApp, Tokens, theme, widgets};
+use super::{CloseRequest, NanoPdfApp, Tokens, theme, widgets};
 
 /// The buttons of the "Save changes?" prompt, in the order they sit on screen, left to right.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -106,7 +106,7 @@ pub(super) fn save_prompt(app: &mut NanoPdfApp, ctx: &egui::Context) {
         ui.add_space(6.0);
         ui.label(egui::RichText::new(tl!("Your changes will be lost if you don't save them.")).color(t.text_muted));
         ui.add_space(14.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::dialog_button_row(ui, |ui| {
             let chosen = app.save_prompt_button;
             if widgets::pill_button_marked(ui, tl!("Save"), true, chosen == PromptButton::Save).clicked() {
                 choice = Some(Some(true));
@@ -189,7 +189,7 @@ pub(super) fn link_prompt(app: &mut NanoPdfApp, ctx: &egui::Context) {
             .small(),
         );
         ui.add_space(14.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::dialog_button_row(ui, |ui| {
             if widgets::pill_button(ui, tl!("Cancel"), true).clicked() {
                 choice = Some(false);
             }
@@ -231,7 +231,7 @@ pub(super) fn full_screen_prompt(app: &mut NanoPdfApp, ctx: &egui::Context) {
             .wrap(),
         );
         ui.add_space(14.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::dialog_button_row(ui, |ui| {
             if widgets::pill_button(ui, tl!("Not now"), true).clicked() {
                 choice = Some(false);
             }
@@ -272,7 +272,7 @@ pub(super) fn remote_link_prompt(app: &mut NanoPdfApp, ctx: &egui::Context) {
         ui.add_space(8.0);
         ui.label(tl!("Only allow this if you trust the source document."));
         ui.add_space(14.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::dialog_button_row(ui, |ui| {
             if widgets::pill_button(ui, tl!("Cancel"), true).clicked() {
                 choice = Some(false);
             }
@@ -333,7 +333,7 @@ fn password_modal(
             ui.label(egui::RichText::new(tl!(e)).color(egui::Color32::from_rgb(0xD1, 0x3B, 0x3B)));
         }
         ui.add_space(12.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        widgets::dialog_button_row(ui, |ui| {
             if widgets::pill_button(ui, ok, true).clicked() {
                 answer = Some(PasswordAnswer::Submit);
             }

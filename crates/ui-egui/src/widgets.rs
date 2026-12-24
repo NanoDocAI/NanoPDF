@@ -101,6 +101,19 @@ pub(crate) fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 
     ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE).size().x)
 }
 
+/// Width for a numeric counter/page input holding at least `max_value` or `current` without clipping.
+pub(crate) fn counter_input_width(
+    ui: &egui::Ui,
+    max_value: usize,
+    current: &str,
+    font: &egui::FontId,
+    horizontal_padding: f32,
+    min_width: f32,
+) -> f32 {
+    let digits = max_value.to_string().chars().count().max(current.chars().count()).max(2);
+    (text_width(ui, &"8".repeat(digits), font) + horizontal_padding).ceil().max(min_width)
+}
+
 /// Draw `text` from `pos` (left, vertically centered) so it never runs past `max_width`.
 pub(crate) fn paint_left(ui: &egui::Ui, pos: egui::Pos2, text: &str, font: egui::FontId, color: Color32, max_width: f32) {
     let shown = fit_line(text, max_width, |s| text_width(ui, s, &font));
@@ -135,19 +148,31 @@ pub fn mode_tab(ui: &mut egui::Ui, label: &str, active: bool) -> Response {
 
 /// Rounded pill button; `primary` fills with the accent.
 pub fn pill_button(ui: &mut egui::Ui, label: &str, primary: bool) -> Response {
-    pill_button_marked(ui, label, primary, false)
+    pill_button_impl(ui, label, primary, false, false)
+}
+
+/// [`pill_button`] that, when `loading`, shows a spinner beside its label.
+pub fn pill_button_loading(ui: &mut egui::Ui, label: &str, primary: bool, loading: bool) -> Response {
+    pill_button_impl(ui, label, primary, false, loading)
 }
 
 /// [`pill_button`] that, when `marked`, is the keyboard's choice: it takes egui focus (so
 /// assistive tech follows it) and shows a ring in the accent colour around the pill.
 pub fn pill_button_marked(ui: &mut egui::Ui, label: &str, primary: bool, marked: bool) -> Response {
+    pill_button_impl(ui, label, primary, marked, false)
+}
+
+fn pill_button_impl(ui: &mut egui::Ui, label: &str, primary: bool, marked: bool, loading: bool) -> Response {
     let t = Tokens::get(ui.ctx());
     let font = theme::medium(12.5);
     let text_color = if primary { Color32::WHITE } else { t.text };
     // Dialog buttons are translated UI text: an explicit RTL base keeps an Arabic label right
     // to left even when its first strong character is Latin or a placeholder.
     let label_galley = crate::bidi::layout_ui(ui, label.to_owned(), font, text_color);
-    let w = label_galley.size().x;
+    let spinner_sz = 13.0;
+    let spinner_gap = 6.0;
+    let extra_w = if loading { spinner_sz + spinner_gap } else { 0.0 };
+    let w = label_galley.size().x + extra_w;
     let (rect, resp) = ui.allocate_exact_size(vec2(w + 26.0, 28.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let press = theme::Press::track(ui, &resp);
@@ -162,8 +187,23 @@ pub fn pill_button_marked(ui: &mut egui::Ui, label: &str, primary: bool, marked:
         ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(16), Stroke::new(2.0, t.accent), egui::StrokeKind::Outside);
     }
     let body = rect.translate(press.offset());
-    ui.painter().galley(body.center() - label_galley.size() / 2.0, label_galley, text_color);
+    let content_left = body.center().x - w * 0.5;
+    if loading {
+        let spinner_rect = Rect::from_center_size(egui::pos2(content_left + spinner_sz * 0.5, body.center().y), vec2(spinner_sz, spinner_sz));
+        egui::Spinner::new().size(spinner_sz).color(text_color).paint_at(ui, spinner_rect);
+    }
+    let label_pos = egui::pos2(content_left + extra_w, body.center().y - label_galley.size().y * 0.5);
+    ui.painter().galley(label_pos, label_galley, text_color);
     theme::hand(resp)
+}
+
+/// One-row right-aligned button strip for dialogs.
+///
+/// Wrapped in `horizontal` so the inner `right_to_left` layout takes a single row instead of
+/// claiming all remaining vertical height (which would lock a shared modal to an earlier taller
+/// dialog's cached size).
+pub fn dialog_button_row<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), body).inner).inner
 }
 
 /// Icon + label, transparent until hovered.
@@ -533,6 +573,49 @@ pub struct ProgressNotice {
 /// Where the progress notice keeps its height this frame, for placing the toast above it.
 const PROGRESS_HEIGHT: &str = "progress-notice-height";
 
+/// Ease a progress fraction in `[0.0, 1.0]` toward `fraction`, or snap immediately when motion is off.
+pub fn animated_progress(ctx: &egui::Context, id: egui::Id, fraction: f32) -> f32 {
+    let target = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    let duration = if crate::motion::animated(ctx) { 0.3 } else { 0.0 };
+    ctx.animate_value_with_time(id, target, duration).clamp(0.0, 1.0)
+}
+
+/// Paint a sleek horizontal progress bar (`width` × 6 px) with `t.accent` fill, optional sweeping
+/// highlight when motion is enabled, and an accessible `ProgressIndicator` role.
+pub fn paint_progress_bar(ui: &mut egui::Ui, fraction: f32, shown: f32, width: f32, track_color: Color32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let target = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    let shown = if shown.is_finite() { shown.clamp(0.0, 1.0) } else { 0.0 };
+    let width = if width.is_finite() { width.max(1.0) } else { 1.0 };
+    let (track, resp) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::new(egui::Role::ProgressIndicator);
+        info.value = Some(f64::from(target) * 100.0);
+        info
+    });
+    let painter = ui.painter();
+    painter.rect_filled(track, CornerRadius::same(3), track_color);
+    let done = Rect::from_min_size(track.min, vec2(track.width() * shown, track.height()));
+    if done.width() > 0.5 {
+        painter.rect_filled(done, CornerRadius::same(3), t.accent);
+        // A soft light sweeping along the filled part says the job is alive between updates.
+        if crate::motion::animated(ui.ctx()) {
+            let now = ui.ctx().input(|i| i.time);
+            let band = 48.0;
+            let span = f64::from(done.width() + band);
+            if span > 0.0 {
+                let x = done.left() - band + ((now * 160.0) % span) as f32;
+                let clip = painter.with_clip_rect(done);
+                for (i, a) in [0.10_f32, 0.22, 0.10].into_iter().enumerate() {
+                    let r = Rect::from_min_size(egui::pos2(x + i as f32 * band / 3.0, done.top()), vec2(band / 3.0, done.height()));
+                    clip.rect_filled(r, CornerRadius::ZERO, Color32::WHITE.gamma_multiply(a));
+                }
+            }
+        }
+    }
+    resp
+}
+
 /// Draw [`NanoPdfApp::progress_notice`]: the label, a bar that eases towards the fraction with
 /// a light sweeping across it, the percentage and Cancel. Returns true when Cancel was clicked.
 /// With animation effects off ([`crate::motion`]) the bar steps to the fraction and has no sweep.
@@ -547,9 +630,7 @@ pub fn progress_notice(app: &NanoPdfApp, ctx: &egui::Context) -> bool {
         (Color32::from_rgb(0x2A, 0x2A, 0x2F), Color32::WHITE)
     };
     let fraction = if p.fraction.is_finite() { p.fraction.clamp(0.0, 1.0) } else { 0.0 };
-    let animated = crate::motion::animated(ctx);
-    let shown = ctx.animate_value_with_time(egui::Id::unique("progress-notice-bar"), fraction, if animated { 0.3 } else { 0.0 });
-    let now = ctx.input(|i| i.time);
+    let shown = animated_progress(ctx, egui::Id::unique("progress-notice-bar"), fraction);
     let mut cancel = false;
     let area = egui::Area::new(egui::Id::unique("progress-notice"))
         .order(egui::Order::Tooltip)
@@ -566,30 +647,7 @@ pub fn progress_notice(app: &NanoPdfApp, ctx: &egui::Context) -> bool {
                     });
                 });
                 ui.add_space(6.0);
-                let (track, resp) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
-                // The label above names the job; the bar carries the percentage.
-                resp.widget_info(|| {
-                    let mut info = egui::WidgetInfo::new(egui::Role::ProgressIndicator);
-                    info.value = Some(f64::from(fraction) * 100.0);
-                    info
-                });
-                let painter = ui.painter();
-                painter.rect_filled(track, CornerRadius::same(3), text.gamma_multiply(0.18));
-                let done = Rect::from_min_size(track.min, vec2(track.width() * shown, track.height()));
-                if done.width() > 0.5 {
-                    painter.rect_filled(done, CornerRadius::same(3), t.accent);
-                    // A soft light sweeping along the filled part says the job is alive between
-                    // updates.
-                    if animated {
-                        let band = 48.0;
-                        let x = done.left() - band + ((now * 160.0) % f64::from(done.width() + band)) as f32;
-                        let clip = painter.with_clip_rect(done);
-                        for (i, a) in [0.10_f32, 0.22, 0.10].into_iter().enumerate() {
-                            let r = Rect::from_min_size(egui::pos2(x + i as f32 * band / 3.0, done.top()), vec2(band / 3.0, done.height()));
-                            clip.rect_filled(r, CornerRadius::ZERO, Color32::WHITE.gamma_multiply(a));
-                        }
-                    }
-                }
+                paint_progress_bar(ui, fraction, shown, width, text.gamma_multiply(0.18));
                 if p.cancellable {
                     ui.add_space(4.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

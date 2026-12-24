@@ -115,7 +115,8 @@ impl NanoDocCache {
 
     /// Non-reversible namespace for headless access-token hosts. Never store the token.
     pub fn credential_scope(key: &str) -> String {
-        digest(key.trim().as_bytes())
+        let trimmed = key.trim();
+        if trimmed.is_empty() { String::new() } else { digest(trimmed.as_bytes()) }
     }
 
     /// Compute the deterministic block-cache key for a gateway URL, PDF snapshot, and account scope.
@@ -756,5 +757,12 @@ mod tests {
         assert!(!directory.join(format!("{key_b}.json")).exists());
         assert!(!directory.join(format!("{key_b}.job")).exists());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn blank_credential_scope_is_empty() {
+        assert_eq!(NanoDocCache::credential_scope(""), "");
+        assert_eq!(NanoDocCache::credential_scope("   "), "");
+        assert!(!NanoDocCache::credential_scope("token").is_empty());
     }
 }

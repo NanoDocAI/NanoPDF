@@ -40,7 +40,7 @@ impl NanoPdfApp {
         self.startup_superseded = true;
         let dialog = Self::open_picker().set_title(tl!(spec.label).trim_end_matches('…'));
         let command = spec.id;
-        self.ask_one(pickers::Ask::File(dialog), None, move |app, path| {
+        self.ask_one_or_focus(pickers::Ask::File(dialog), None, move |app, path| {
             let path = path.to_string_lossy().into_owned();
             app.open_path_then(&path, Some(command));
         });

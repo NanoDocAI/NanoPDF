@@ -900,7 +900,7 @@ impl crate::NanoPdfApp {
                     .add_filter(tl!("Images"), &["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"])
                     .set_title(title);
                 let target = self.active_ids().map(|(_, id)| id);
-                self.ask_one(crate::pickers::Ask::File(dialog), target, read);
+                self.ask_one_or_focus(crate::pickers::Ask::File(dialog), target, read);
             }
         }
     }

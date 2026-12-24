@@ -782,7 +782,7 @@ impl crate::NanoPdfApp {
         let scan = self.signature_draft.scan_mode;
         let dialog = rfd::AsyncFileDialog::new().add_filter(tl!(if scan { "Photo" } else { "Image" }), &["png", "jpg", "jpeg"]);
         #[cfg(not(target_arch = "wasm32"))]
-        self.ask_one(crate::pickers::Ask::File(dialog), None, move |app, path| {
+        self.ask_one_or_focus(crate::pickers::Ask::File(dialog), None, move |app, path| {
             if app.dialog_epoch() != epoch
                 || app.dialog != Some(crate::Dialog::Signature)
                 || app.signature_draft.initials != initials

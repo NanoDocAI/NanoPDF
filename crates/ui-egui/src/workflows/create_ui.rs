@@ -175,7 +175,7 @@ impl NanoPdfApp {
             let dialog = rfd::AsyncFileDialog::new()
                 .add_filter(tl!("Images"), &["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"])
                 .set_title(tl!("Choose images"));
-            self.ask(crate::pickers::Ask::Files(dialog), None, |app, files| {
+            self.ask_or_focus(crate::pickers::Ask::Files(dialog), None, |app, files| {
                 let mut images = Vec::new();
                 for f in files {
                     match std::fs::read(&f) {

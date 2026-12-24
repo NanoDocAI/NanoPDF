@@ -192,6 +192,7 @@ impl DiffCache {
             let job = client
                 .submit_diff_blocking(left_bytes, left_name, right_bytes, right_name, progress, cancel)
                 .map_err(|error| DiffError::from_client(progress.stage(), &error, error.to_string()))?;
+            progress.set(DiffStage::Parsing);
             entry.job_id = Some(job.job_id.clone());
             let receipt = DiffReceipt { key: key.clone(), job_id: job.job_id.clone() };
             if let Err(error) = self.write(&key, "job", &receipt, 1024) {

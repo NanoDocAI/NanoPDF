@@ -351,11 +351,19 @@ fn draw_nanodoc_filter_popover(ctx: &egui::Context, app: &mut NanoPdfApp, anchor
     let mut next_selection: Option<Option<Vec<String>>> = None;
     let mut close_popover = false;
 
+    let area_id = egui::Id::unique("compare-filter-popover");
+    let layer_id = egui::LayerId::new(egui::Order::Foreground, area_id);
+    let was_visible = ctx.memory(|m| m.areas().visible_last_frame(&layer_id));
+    let popup_top = anchor.bottom() + 4.0;
+    let available_popup_h = (ctx.content_rect().bottom() - popup_top - 16.0).max(200.0);
+    let max_body_h = (available_popup_h - 110.0).max(120.0);
     let max_popup_w = (ctx.content_rect().width() - 48.0).clamp(320.0, 420.0);
     let fixed_x = anchor.left().min((ctx.content_rect().right() - max_popup_w - 16.0).max(12.0)).max(12.0);
-    let area_resp = egui::Area::new(egui::Id::unique("compare-filter-popover"))
+    let area_resp = egui::Area::new(area_id)
         .order(egui::Order::Foreground)
-        .fixed_pos(pos2(fixed_x, anchor.bottom() + 4.0))
+        .fixed_pos(pos2(fixed_x, popup_top))
+        .default_size(vec2(max_popup_w + 28.0, available_popup_h))
+        .sizing_pass(!was_visible)
         .show(ctx, |ui| {
             let dark = ui.visuals().dark_mode;
             let popup_bg = if dark { t.panel } else { Color32::WHITE };
@@ -408,7 +416,7 @@ fn draw_nanodoc_filter_popover(ctx: &egui::Context, app: &mut NanoPdfApp, anchor
                     ui.painter().hline(div_rect.x_range(), div_rect.center().y, Stroke::new(1.0, row_divider));
                     ui.add_space(6.0);
 
-                    egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(max_body_h).auto_shrink([false, true]).show(ui, |ui| {
                         for (idx_row, (_, counts, group_label)) in labeled_groups.iter().enumerate() {
                             let group_total: usize = counts.values().sum();
                             let group_types: Vec<String> = counts.keys().cloned().collect();
@@ -546,21 +554,36 @@ pub(crate) fn status_banner(app: &mut NanoPdfApp, view_idx: usize, ui: &mut egui
     {
         let Some(active_id) = app.views.get(view_idx).map(|v| v.id) else { return };
         let t = Tokens::get(ui.ctx());
-        let pending_info = app.compare_session_for_host(active_id).and_then(|s| s.pending.as_ref().map(|p| (p.progress.stage(), s.state.is_some())));
+        let progress_info = app.compare_session_for_host(active_id).and_then(|s| {
+            let has_state = s.state.is_some();
+            let is_local_state = s.state.as_ref().is_some_and(|c| matches!(c.outcome, CompareOutcome::Local { .. }));
+            if let Some(p) = &s.pending {
+                let (stage_msg, fraction) = match p.progress.stage() {
+                    nanopdf_engine::nanodoc::DiffStage::Preparing | nanopdf_engine::nanodoc::DiffStage::Uploading => (tl!("Uploading files…"), 0.25),
+                    nanopdf_engine::nanodoc::DiffStage::Parsing => (tl!("Parsing document content…"), 0.50),
+                    nanopdf_engine::nanodoc::DiffStage::Diffing => (tl!("Comparing document differences…"), 0.75),
+                    nanopdf_engine::nanodoc::DiffStage::Downloading => (tl!("Fetching comparison results…"), 0.95),
+                };
+                Some((stage_msg, fraction, has_state, true, is_local_state, (p.old_id, p.new_id)))
+            } else if let Some(local) = &s.pending_local {
+                let done = local.done.load(std::sync::atomic::Ordering::Relaxed);
+                let fraction = (done as f32 / local.total.max(1) as f32).clamp(0.05, 0.99);
+                Some((tl!("Comparing documents locally…"), fraction, has_state, false, is_local_state, (local.old_id, local.new_id)))
+            } else {
+                None
+            }
+        });
         let error_info = app.compare_session_for_host(active_id).and_then(|s| s.error.clone().map(|e| (e, s.state.is_some())));
-        if let Some((stage, has_state)) = pending_info {
-            let (stage_msg, fraction) = match stage {
-                nanopdf_engine::nanodoc::DiffStage::Preparing | nanopdf_engine::nanodoc::DiffStage::Uploading => (tl!("Uploading files…"), 0.25),
-                nanopdf_engine::nanodoc::DiffStage::Parsing => (tl!("Parsing document content…"), 0.50),
-                nanopdf_engine::nanodoc::DiffStage::Diffing => (tl!("Comparing document differences…"), 0.75),
-                nanopdf_engine::nanodoc::DiffStage::Downloading => (tl!("Fetching comparison results…"), 0.95),
-            };
+        if let Some((stage_msg, fraction, has_state, is_cloud, is_local_state, pair)) = progress_info {
             let mut cancel_now = false;
             egui::Frame::NONE.fill(t.panel).stroke(Stroke::new(1.0, t.border)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(stage_msg);
-                    ui.add(egui::ProgressBar::new(fraction).desired_width(140.0));
+                    let bar_id = egui::Id::unique(("compare-status-progress", active_id.0));
+                    let shown = widgets::animated_progress(ui.ctx(), bar_id, fraction);
+                    widgets::paint_progress_bar(ui, fraction, shown, 140.0, t.text.gamma_multiply(0.14));
+                    ui.label(egui::RichText::new(format!("{:.0}%", shown * 100.0)).font(crate::theme::medium(12.0)).color(t.text_muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button(tl!("Cancel")).clicked() {
                             cancel_now = true;
@@ -569,10 +592,19 @@ pub(crate) fn status_banner(app: &mut NanoPdfApp, view_idx: usize, ui: &mut egui
                 });
             });
             if cancel_now {
-                if !has_state {
-                    app.clear_compare_session(active_id);
+                if !is_cloud {
+                    if !has_state {
+                        app.clear_compare_session(active_id);
+                    } else {
+                        app.cancel_pending_local_compare_for(active_id);
+                    }
+                } else if !has_state {
+                    app.release_pending_cloud_compare_for(active_id);
+                    app.run_local_compare_for(active_id, pair.0, pair.1);
+                } else if is_local_state {
+                    app.release_pending_cloud_compare_for(active_id);
                 } else {
-                    app.cancel_pending_compare_for(active_id);
+                    app.detach_uploaded_recompare_for(active_id);
                 }
             }
         } else if let Some((err, has_state)) = error_info {
@@ -713,9 +745,11 @@ pub(crate) fn compare_area(app: &mut NanoPdfApp, ws: super::CompareWorkspace, ui
         s.was_drawer_open = drawer_open;
     }
 
-    if app.active_compare().is_some()
-        && let Some(filter_anchor) = draw_compare_topbar(app, ui, &t)
-    {
+    #[cfg(not(target_arch = "wasm32"))]
+    let show_topbar = app.active_compare_session().is_some_and(|s| s.state.is_some() || s.pending_local.is_some());
+    #[cfg(target_arch = "wasm32")]
+    let show_topbar = app.active_compare().is_some();
+    if show_topbar && let Some(filter_anchor) = draw_compare_topbar(app, ui, &t) {
         draw_nanodoc_filter_popover(ui.ctx(), app, filter_anchor, &t);
     }
 
@@ -1011,9 +1045,9 @@ fn draw_diff_rail(
         }
 
         rail_ui.add_space(10.0);
-        let input_w = if total >= 100 { 32.0 } else { 28.0 };
         let total_str = total.to_string();
         let counter_font = crate::theme::regular(12.5);
+        let input_w = widgets::counter_input_width(&rail_ui, total, &s.index_input, &counter_font, 12.0, 28.0);
         let slash_w = widgets::text_width(&rail_ui, "/", &counter_font);
         let total_w = widgets::text_width(&rail_ui, &total_str, &counter_font);
         let gap = 4.0;
@@ -1178,7 +1212,7 @@ fn draw_diff_rail(
                             });
                     });
             }
-            if resp.clicked() {
+            if resp.clicked() && !is_selected {
                 next_action = Some(PanelAction::SelectFromRail(item.idx));
             }
         }

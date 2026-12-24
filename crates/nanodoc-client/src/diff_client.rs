@@ -27,6 +27,11 @@ pub enum DiffStage {
 pub struct DiffProgress(Arc<AtomicU8>);
 
 impl DiffProgress {
+    /// Construct a progress handle initialized at `stage` (useful for tests).
+    pub fn with_stage(stage: DiffStage) -> Self {
+        Self(Arc::new(AtomicU8::new(stage as u8)))
+    }
+
     pub fn stage(&self) -> DiffStage {
         match self.0.load(Ordering::Relaxed) {
             1 => DiffStage::Uploading,

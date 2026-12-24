@@ -368,7 +368,7 @@ fn dialog_body(ui: &mut egui::Ui, app: &mut NanoPdfApp, dialog: Dialog, req: &mu
         Dialog::CompareFiles => {
             let (go, cancel) = crate::compare_ui::body(ui, app, &t);
             req.compare_now = go;
-            req.close = go || cancel;
+            req.close = cancel;
             return false;
         }
         Dialog::JsConsole => {
@@ -1006,7 +1006,7 @@ fn dialog_replace_pages(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut Pendi
         .color(t.text_faint),
     );
     ui.add_space(10.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if ui.add_enabled_ui(fits, |ui| widgets::pill_button(ui, tl!("OK"), true)).inner.clicked() {
             req.replace_now = true;
             req.close = true;
@@ -1073,7 +1073,7 @@ fn dialog_extract(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut Pending) ->
     ui.add(widgets::checkbox(&mut app.extract_draft.delete, tl!("Delete pages after extracting")));
     ui.add(widgets::checkbox(&mut app.extract_draft.separate, tl!("Extract pages as separate files")));
     ui.add_space(12.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if ui.add_enabled_ui(chosen.is_ok(), |ui| widgets::pill_button(ui, tl!("Extract"), true)).inner.clicked() {
             req.extract_now = true;
             req.close = true;
@@ -1150,7 +1150,7 @@ fn dialog_rotate_pages(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut Pendin
     });
     widgets::keep_range_ordered(d.from, &mut d.to, typing_to);
     ui.add_space(12.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if widgets::pill_button(ui, tl!("OK"), true).clicked() {
             // OK while the end is still being typed (a screen reader can press it).
             widgets::keep_range_ordered(d.from, &mut d.to, false);
@@ -1187,7 +1187,7 @@ fn dialog_duplicate_field(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut Pen
         .inner;
     widgets::keep_range_ordered(d.from, &mut d.to, typing_to);
     ui.add_space(12.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if widgets::pill_button(ui, tl!("OK"), true).clicked() {
             widgets::keep_range_ordered(d.from, &mut d.to, false);
             let pages: Vec<usize> = if d.all { (0..n).collect() } else { (d.from - 1..d.to.min(n)).collect() };
@@ -1238,7 +1238,7 @@ fn dialog_summarize_comments(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut 
         });
     });
     ui.add_space(12.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if widgets::pill_button(ui, tl!("Create PDF Comment Summary"), true).clicked() {
             req.summarize_now = true;
             req.close = true;
@@ -1260,7 +1260,7 @@ fn dialog_revert(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut Pending) -> 
         &[("name", &name)],
     ));
     ui.add_space(12.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if widgets::pill_button(ui, tl!("Revert"), true).clicked() {
             req.revert_now = true;
             req.close = true;
@@ -1285,7 +1285,7 @@ fn dialog_overwrite_changed(ui: &mut egui::Ui, app: &mut NanoPdfApp, req: &mut P
         &[("name", &name)],
     ));
     ui.add_space(12.0);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         if widgets::pill_button(ui, tl!("Save anyway"), true).clicked() {
             req.overwrite_now = true;
             req.close = true;
@@ -1986,8 +1986,12 @@ fn finish_close(app: &mut NanoPdfApp, dialog: Dialog, modal_closed: bool, req: &
     if req.ocr_now {
         app.start_ocr();
     }
+    if dialog == Dialog::CompareFiles && app.dialog != Some(Dialog::CompareFiles) {
+        #[cfg(not(target_arch = "wasm32"))]
+        app.cancel_pending_compare_open();
+    }
     if req.compare_now {
-        app.run_compare();
+        app.start_compare_from_dialog();
     }
     if req.a11y_now {
         if let Some((_, id)) = app.active_ids() {

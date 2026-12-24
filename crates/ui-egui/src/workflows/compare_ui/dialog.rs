@@ -148,7 +148,7 @@ fn browse_pdf(app: &mut NanoPdfApp, is_old: bool) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let dialog = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]);
-        app.ask(crate::pickers::Ask::File(dialog), None, move |app, paths| {
+        app.ask_or_focus(crate::pickers::Ask::File(dialog), None, move |app, paths| {
             if let Some(path) = paths.into_iter().next() {
                 if is_old {
                     app.compare_draft.old = Some(CompareSource::Path(path));
@@ -217,7 +217,7 @@ pub(crate) fn nanodoc_compare_switch(ui: &mut egui::Ui, app: &mut NanoPdfApp, t:
         app.toggle_compare_nanodoc();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    app.nanodoc_context_menu(&response, crate::app::nanodoc_account::NanoDocContextMenu::Compare { enabled });
+    app.nanodoc_context_menu(&response, crate::app::nanodoc_account::NanoDocContextMenu::Compare);
 }
 
 /// The Compare Files dialog: pick old and new documents (tab or disk), swap, and choose local or NanoDoc cloud mode.
@@ -226,68 +226,71 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens) -> (bool
     ui.add_space(8.0);
 
     sync_compare_draft(app);
+    let preparing = app.is_preparing_compare();
     let tabs: Vec<(DocId, String)> = app.views.iter().filter_map(|v| app.session.get(v.id).map(|d| (d.id, d.name.clone()))).collect();
 
     let mut browse_old = false;
     let mut browse_new = false;
     let mut swap = false;
 
-    egui::Grid::new("compare-files").num_columns(3).spacing([10.0, 10.0]).show(ui, |ui| {
-        ui.label(tl!("Old file:"));
-        let old_shown = source_label(app, app.compare_draft.old.as_ref(), tl!("Select older PDF…"));
-        craft_ui::ComboBox::from_id_salt("compare-old").selected_text(old_shown).width(280.0).show_ui(ui, |ui| {
-            for (id, name) in &tabs {
-                let target = Some(CompareSource::Tab(*id));
-                if ui.selectable_label(app.compare_draft.old == target, name).clicked() {
-                    app.compare_draft.old = target;
-                    app.compare_old = Some(*id);
+    ui.add_enabled_ui(!preparing, |ui| {
+        egui::Grid::new("compare-files").num_columns(3).spacing([10.0, 10.0]).show(ui, |ui| {
+            ui.label(tl!("Old file:"));
+            let old_shown = source_label(app, app.compare_draft.old.as_ref(), tl!("Select older PDF…"));
+            craft_ui::ComboBox::from_id_salt("compare-old").selected_text(old_shown).width(280.0).show_ui(ui, |ui| {
+                for (id, name) in &tabs {
+                    let target = Some(CompareSource::Tab(*id));
+                    if ui.selectable_label(app.compare_draft.old == target, name).clicked() {
+                        app.compare_draft.old = target;
+                        app.compare_old = Some(*id);
+                    }
                 }
+                if let Some(CompareSource::Path(path)) = app.compare_draft.old.clone() {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("PDF");
+                    let _ = ui.selectable_label(true, name);
+                }
+            });
+            if ui.button(tl!("Browse…")).clicked() {
+                browse_old = true;
             }
-            if let Some(CompareSource::Path(path)) = app.compare_draft.old.clone() {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("PDF");
-                let _ = ui.selectable_label(true, name);
+            ui.end_row();
+
+            ui.label(tl!("New file:"));
+            let new_shown = source_label(app, app.compare_draft.new.as_ref(), tl!("Select newer PDF…"));
+            craft_ui::ComboBox::from_id_salt("compare-new").selected_text(new_shown).width(280.0).show_ui(ui, |ui| {
+                for (id, name) in &tabs {
+                    let target = Some(CompareSource::Tab(*id));
+                    if ui.selectable_label(app.compare_draft.new == target, name).clicked() {
+                        app.compare_draft.new = target;
+                    }
+                }
+                if let Some(CompareSource::Path(path)) = app.compare_draft.new.clone() {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("PDF");
+                    let _ = ui.selectable_label(true, name);
+                }
+            });
+            if ui.button(tl!("Browse…")).clicked() {
+                browse_new = true;
+            }
+            ui.end_row();
+        });
+
+        if browse_old {
+            browse_pdf(app, true);
+        }
+        if browse_new {
+            browse_pdf(app, false);
+        }
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(app.compare_draft.old.is_some() || app.compare_draft.new.is_some(), egui::Button::new(tl!("Swap old and new files")))
+                .clicked()
+            {
+                swap = true;
             }
         });
-        if ui.button(tl!("Browse…")).clicked() {
-            browse_old = true;
-        }
-        ui.end_row();
-
-        ui.label(tl!("New file:"));
-        let new_shown = source_label(app, app.compare_draft.new.as_ref(), tl!("Select newer PDF…"));
-        craft_ui::ComboBox::from_id_salt("compare-new").selected_text(new_shown).width(280.0).show_ui(ui, |ui| {
-            for (id, name) in &tabs {
-                let target = Some(CompareSource::Tab(*id));
-                if ui.selectable_label(app.compare_draft.new == target, name).clicked() {
-                    app.compare_draft.new = target;
-                }
-            }
-            if let Some(CompareSource::Path(path)) = app.compare_draft.new.clone() {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("PDF");
-                let _ = ui.selectable_label(true, name);
-            }
-        });
-        if ui.button(tl!("Browse…")).clicked() {
-            browse_new = true;
-        }
-        ui.end_row();
-    });
-
-    if browse_old {
-        browse_pdf(app, true);
-    }
-    if browse_new {
-        browse_pdf(app, false);
-    }
-
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(app.compare_draft.old.is_some() || app.compare_draft.new.is_some(), egui::Button::new(tl!("Swap old and new files")))
-            .clicked()
-        {
-            swap = true;
-        }
     });
     if swap {
         std::mem::swap(&mut app.compare_draft.old, &mut app.compare_draft.new);
@@ -328,11 +331,11 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens) -> (bool
     }
 
     ui.add_space(10.0);
-    let can_compare = app.compare_draft.old.is_some() && app.compare_draft.new.is_some() && !same_source && cloud_err.is_none();
+    let can_compare = !preparing && app.compare_draft.old.is_some() && app.compare_draft.new.is_some() && !same_source && cloud_err.is_none();
     let (mut go, mut cancel) = (false, false);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.add_enabled_ui(can_compare, |ui| widgets::pill_button(ui, tl!("Compare"), true)).inner.clicked() {
+            if ui.add_enabled_ui(can_compare, |ui| widgets::pill_button_loading(ui, tl!("Compare"), true, preparing)).inner.clicked() {
                 go = true;
             }
             if widgets::pill_button(ui, tl!("Cancel"), false).clicked() {

@@ -543,13 +543,25 @@ mod tests {
         h.state_mut().compare_draft.new = Some(crate::compare_ui::CompareSource::Path(new_path));
         h.run_steps(2);
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Compare").click();
-        h.run_steps(4);
+        for _ in 0..80 {
+            h.run_steps(1);
+            if h.state().dialog.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
 
         assert!(h.state().dialog.is_none());
         assert!(h.state().nanodoc_login_open(), "signed-out compare must automatically open NanoDoc sign-in");
         assert!(h.state().active_compare_session().is_some_and(|s| s.pending_login_enable));
         h.state_mut().cancel_nanodoc_login();
-        h.run_steps(2);
+        for _ in 0..80 {
+            h.run_steps(1);
+            if h.state().active_compare_session().is_some_and(|s| s.pending_local.is_none() && s.state.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert_eq!(h.state().right, Some(crate::RightPanel::Compare));
         assert!(h.state().active_compare().is_some());
         assert!(!h.state().views[0].compare_marks.is_empty());
@@ -567,7 +579,13 @@ mod tests {
 
         // Clicking the comparison record in Recent enters the dual-document compare view directly.
         h.get_by_label("old.pdf → new.pdf").click();
-        h.run_steps(3);
+        for _ in 0..80 {
+            h.run_steps(1);
+            if h.state().active_compare_session().is_some_and(|s| s.pending_local.is_none() && s.state.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert!(h.state().dialog.is_none(), "opening a recent compare record must skip file selection dialog");
         assert_eq!(h.state().views.len(), 1);
         assert_eq!(h.state().right, Some(crate::RightPanel::Compare));
