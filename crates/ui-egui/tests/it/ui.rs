@@ -36,6 +36,14 @@ fn home_shows_welcome_and_tools() {
     let h = harness(|_| {});
     h.get_by_label_contains("Welcome to NanoPDF");
     assert!(h.query_all_by_label("Organize pages").count() >= 2, "tool list + home card");
+    let compare_nodes: Vec<_> = h.query_all_by_label("NanoDoc Document Compare").collect();
+    assert!(compare_nodes.len() >= 2, "tool list + home card");
+    let sidebar_compare = compare_nodes.iter().min_by_key(|n| n.accesskit_node().raw_bounds().unwrap().x0 as i32).unwrap();
+    let export_node = h.get_by_label("Export a PDF");
+    assert!(
+        sidebar_compare.accesskit_node().raw_bounds().unwrap().y1 <= export_node.accesskit_node().raw_bounds().unwrap().y0,
+        "NanoDoc Document Compare must appear first in the All tools sidebar"
+    );
     h.get_by_label("Open file");
 }
 
@@ -137,6 +145,14 @@ fn expanded_all_tools_lists_every_tool_by_category_and_searches() {
     for g in nanopdf_engine::catalog::TOOL_GROUPS {
         assert!(h.query_all_by_label(g.label).count() >= 1, "tool {} missing from the expanded view", g.label);
     }
+    let compare_tile = h.get_by_label("NanoDoc Document Compare").rect();
+    let comment_tile = h.get_by_label("Add comments").rect();
+    let create_tile = h.get_by_label("Create a PDF").rect();
+    assert!(
+        compare_tile.right() <= comment_tile.left(),
+        "NanoDoc Document Compare {compare_tile:?} must be first in its row before {comment_tile:?}"
+    );
+    assert!(compare_tile.bottom() <= create_tile.top(), "NanoDoc Document Compare {compare_tile:?} must appear above {create_tile:?}");
     // An item name finds its tool; the other categories drop out.
     h.state_mut().all_tools_query = "rotate".into();
     h.run_steps(3);

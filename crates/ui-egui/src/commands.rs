@@ -88,7 +88,13 @@ impl NanoPdfApp {
         (commands::is_enabled(spec, &self.session, self.active_ids().map(|(_, id)| id))
             || spec.needs == commands::Needs::Undo && self.page_typing_unapplied()
             || spec.needs == commands::Needs::Redo && self.open_box_can_redo())
-            && (spec.id != "edit.copy" || self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.organize && v.has_text_selection()))
+            && (spec.id != "edit.copy"
+                || self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.organize && v.has_text_selection())
+                || self
+                    .active
+                    .and_then(|i| crate::compare_ui::visible_companion_slot(self, i))
+                    .and_then(|slot| self.view(slot))
+                    .is_some_and(|v| v.has_text_selection()))
             && (spec.needs != commands::Needs::TwoPageView || self.active.and_then(|i| self.views.get(i)).is_some_and(crate::DocView::cover_applies))
             && match spec.id {
                 "view.previous_view" => self.active.and_then(|i| self.views.get(i)).is_some_and(|v| !v.back.is_empty()),
@@ -104,7 +110,12 @@ impl NanoPdfApp {
     /// open documents, keeps running. Edits are applied to a copy, so the document is unchanged.
     pub fn execute(&mut self, id: &str) -> bool {
         match nanopdf_engine::guard(|| self.execute_unguarded(id)) {
-            Ok(done) => done,
+            Ok(done) => {
+                if done {
+                    self.hide_nanodoc_layout_while_editing();
+                }
+                done
+            }
             Err(m) => {
                 self.notify_fmt("That didn't work: an internal error stopped it ({m}). Your documents are unchanged.", &[("m", m.as_str())]);
                 true
@@ -176,8 +187,12 @@ impl NanoPdfApp {
                 Some(p) => self.open_recent(&p),
                 None => self.notify_tr("No recent files"),
             },
-            "file.clear_recent" if self.recent.is_empty() => self.notify_tr("No recent files"),
-            "file.clear_recent" => self.recent.clear(),
+            "file.clear_recent" if self.recent.is_empty() && self.recent_compares.is_empty() => self.notify_tr("No recent files"),
+            "file.clear_recent" => {
+                self.recent.clear();
+                self.recent_compares.clear();
+                self.recent_timestamps.clear();
+            }
             "file.pin_folder" => self.pin_folder_dialog(),
             "file.save" => {
                 self.save_active(SaveTarget::InPlace);
@@ -220,7 +235,7 @@ impl NanoPdfApp {
             "protect.remove_hidden" => self.open_remove_hidden(),
             "print.dialog" => self.open_print(),
             "optimize.advanced" => self.dialog = Some(Dialog::Optimize),
-            "doc.compare" => self.dialog = Some(Dialog::CompareFiles),
+            "doc.compare" => self.open_compare_dialog(),
             "standards.pdfa" => {
                 self.pdfa.issues = None;
                 self.dialog = Some(Dialog::PdfA);
@@ -562,7 +577,12 @@ impl NanoPdfApp {
             }
             "edit.copy" => {
                 if let (Some(i), Some(ctx)) = (active, self.ctx.clone()) {
-                    return Some(self.copy_selected_text(i, &ctx));
+                    if self.copy_selected_text(i, &ctx) {
+                        return Some(true);
+                    }
+                    if let Some(slot) = crate::compare_ui::visible_companion_slot(self, i) {
+                        return Some(self.copy_selected_text_slot(slot, &ctx));
+                    }
                 }
                 return Some(false);
             }

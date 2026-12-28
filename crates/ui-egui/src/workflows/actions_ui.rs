@@ -187,7 +187,7 @@ impl NanoPdfApp {
                 Some(p) => run(self, p.into_iter().map(std::path::PathBuf::from).collect()),
                 None => {
                     let dialog = rfd::AsyncFileDialog::new().set_title(title).add_filter("PDF", &["pdf"]);
-                    self.ask(crate::pickers::Ask::Files(dialog), None, run);
+                    self.ask_or_focus(crate::pickers::Ask::Files(dialog), None, run);
                 }
             }
         }

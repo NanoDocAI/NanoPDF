@@ -136,3 +136,26 @@ fn oversized_sparse_table_fails_only_its_copy_and_keeps_other_blocks() {
     assert_eq!(copy.payload.plain_text, "Still readable");
     assert!(layer.retained_bytes() < 10_000);
 }
+
+#[test]
+fn formula_and_inline_math_blocks_copy_as_readable_unicode_and_office_equations() {
+    let layer = prepare(json!({"items":[
+        {"type":"formula","text":r"$$\hat{O}_{\text{string}} = \lim_{|i-j|\to\infty} \langle S_i^z \rangle$$","locations":[{"page":1,"box":[10,10,190,40]}]},
+        {"type":"paragraph","text":r"The AKLT model retains $SU(2)$ symmetry and $10^{-4}$ coupling.","locations":[{"page":1,"box":[10,50,190,80]}]}
+    ]}));
+
+    let formula_copy = crate::clipboard::build(&layer.whole_element_fragments(0).unwrap()).unwrap();
+    assert_eq!(formula_copy.payload.plain_text, "O\u{0302}_string = lim_{|i-j|→∞} ⟨Sᵢ^z⟩");
+    let formula_html = formula_copy.payload.html.unwrap();
+    assert!(formula_html.contains("O\u{0302}<sub>string</sub> = lim<sub>|i-j|→∞</sub> ⟨S<sub>i</sub><sup>z</sup>⟩"), "got: {formula_html}");
+    let formula_rtf = formula_copy.payload.rtf.unwrap();
+    assert!(formula_rtf.contains("{\\sub string}") && formula_rtf.contains("{\\sub i}{\\super z}"), "got: {formula_rtf}");
+    assert!(formula_copy.diagnostics.is_empty());
+
+    let para_copy = crate::clipboard::build(&layer.whole_element_fragments(1).unwrap()).unwrap();
+    assert_eq!(para_copy.payload.plain_text, "The AKLT model retains SU(2) symmetry and 10⁻⁴ coupling.");
+    let para_html = para_copy.payload.html.unwrap();
+    assert!(para_html.contains("The AKLT model retains SU(2) symmetry and 10<sup>-4</sup> coupling."), "got: {para_html}");
+    assert!(para_copy.payload.rtf.as_deref().unwrap().contains("10{\\super -4}"));
+    assert!(para_copy.diagnostics.is_empty());
+}

@@ -294,9 +294,9 @@ fn account_relogin_reuses_disk_cache_and_receipts_but_isolates_other_accounts() 
     assert_eq!(parse(&mut restarted), "uploaded", "different account must have its own entry");
     *gateway.account_subject.lock().unwrap() = "synthetic-account-1".into();
     restarted.call("nanodoc_cache", &json!({"action":"clear"})).unwrap();
-    assert_eq!(parse(&mut restarted), "resumed", "clearing payloads must retain this account's task receipt");
+    assert_eq!(parse(&mut restarted), "uploaded", "clearing cache must drop this account's task receipt");
     let requests = gateway.requests.lock().unwrap();
-    assert_eq!(requests.iter().filter(|req| req.starts_with("POST /nanodoc/web/parse ")).count(), 2);
+    assert_eq!(requests.iter().filter(|req| req.starts_with("POST /nanodoc/web/parse ")).count(), 3);
 }
 
 fn browser_url(a: &mut Automation, action: &str) -> String {

@@ -676,6 +676,9 @@ fn card_general(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens, ctx: &mut P
             "Show a basic title bar for the window buttons instead of the tab strip. GNOME doesn't draw title bars for apps, so this one doesn't follow its theme."
         ));
     }
+
+    ui.add_space(6.0);
+    nanodoc_settings_in_general(ui, app, t, ctx);
 }
 
 /// Content for Card 2: Appearance & Theme
@@ -796,6 +799,37 @@ fn card_fill_and_sign(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens, ctx: 
     ctx.label_secondary(ui, tl!("Text, marks and signatures become part of the page. Other comments stay editable."), t);
     ui.add_space(8.0);
     date_format(ui, app, t, ctx);
+}
+
+/// NanoDoc defaults and cache controls inside Card 1: General & Interface.
+fn nanodoc_settings_in_general(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens, ctx: &mut PrefSearchContext) {
+    ui.horizontal(|ui| {
+        ctx.label_primary(ui, tl!("Auto-enable NanoDoc enhancement"), t);
+        let yes_a11y = format!("{}: {}", tl!("Auto-enable NanoDoc enhancement"), tl!("Yes"));
+        let no_a11y = format!("{}: {}", tl!("Auto-enable NanoDoc enhancement"), tl!("No"));
+        ctx.pill_choice_a11y(ui, t, &mut app.nanodoc_auto_enable, &[(true, tl!("Yes"), &yes_a11y), (false, tl!("No"), &no_a11y)]);
+    });
+    ctx.label_secondary(ui, tl!("Automatically turn on NanoDoc enhancement when opening a document (while signed in)."), t);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let label = tl!("Clear all NanoDoc cached results");
+            let matches = find_match_ranges(label, ctx.query).len();
+            ctx.total_matches += matches;
+            let busy = app.nanodoc_cache_action.is_some();
+            let resp = ui.add_enabled_ui(!busy, |ui| widgets::pill_button(ui, label, false)).inner;
+            ctx.scroll_if_first_match(&resp, matches);
+            if resp.clicked() {
+                app.clear_nanodoc_cache_for(crate::app::nanodoc::ClearCacheTarget::All);
+            }
+            if busy {
+                ctx.label_secondary(ui, tl!("Clearing…"), t);
+            }
+        });
+        ctx.label_secondary(ui, tl!("Remove cached NanoDoc document and comparison results from disk."), t);
+    }
 }
 
 /// Content for Card 6: JavaScript

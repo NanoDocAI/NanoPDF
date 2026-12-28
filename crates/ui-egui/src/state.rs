@@ -454,6 +454,37 @@ pub struct RecentFile {
     pub size: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecentCompare {
+    pub old_name: String,
+    pub old_path: String,
+    pub new_name: String,
+    pub new_path: String,
+    #[serde(default)]
+    pub nanodoc: bool,
+    #[serde(default)]
+    pub diff_count: Option<usize>,
+    #[serde(default)]
+    pub timestamp_ms: i64,
+}
+
+impl RecentCompare {
+    pub fn label(&self) -> String {
+        format!("{} → {}", self.old_name, self.new_name)
+    }
+
+    pub fn matches_pair(&self, old_path: &str, new_path: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::same_file(&self.old_path, old_path) && crate::same_file(&self.new_path, new_path)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.old_path == old_path && self.new_path == new_path
+        }
+    }
+}
+
 /// Where in a document a request to open an address came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkOrigin {

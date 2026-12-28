@@ -72,7 +72,12 @@ impl NanoPdfApp {
         self.open_bytes_with_focus(name, path, bytes, true)
     }
 
-    pub(super) fn open_bytes_with_focus(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>, activate: bool) -> Result<(), String> {
+    pub(crate) fn open_bytes_with_focus(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>, activate: bool) -> Result<(), String> {
+        let prompt_login = self.ctx.is_some() && activate && path.is_some();
+        self.open_bytes_inner(name, path, bytes, activate, prompt_login)
+    }
+
+    fn open_bytes_inner(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>, activate: bool, prompt_login: bool) -> Result<(), String> {
         // Images and text files become new, unsaved PDFs (Create a PDF).
         let active = self.active;
         if let Some(r) = self.open_converted(name, &bytes) {
@@ -81,7 +86,14 @@ impl NanoPdfApp {
             }
             return r;
         }
-        self.try_open(name, path, std::sync::Arc::new(bytes), None, activate)
+        let opened = self.try_open(name, path, std::sync::Arc::new(bytes), None, activate)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if prompt_login && let Some(id) = opened {
+            self.maybe_prompt_nanodoc_login_on_open(id);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (prompt_login, opened);
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -123,6 +135,7 @@ impl NanoPdfApp {
         let pending_opens = std::mem::take(&mut self.pending_opens);
         let mut remaining = pending_opens.into_iter();
         let mut waiting = Vec::new();
+        let mut auto_login_doc = None;
         while let Some(pending) = remaining.next() {
             // A tool, password prompt or file picker belongs to the document just admitted.
             // Keep later replies queued so another open cannot change its recipient.
@@ -132,7 +145,11 @@ impl NanoPdfApp {
                 break;
             }
             match pending.receiver.try_recv() {
-                Ok(result) if result.token == pending.token => self.finish_pending_open(pending, result.kind),
+                Ok(result) if result.token == pending.token => {
+                    if let Some(id) = self.finish_pending_open(pending, result.kind) {
+                        auto_login_doc = Some(id);
+                    }
+                }
                 Ok(_) => waiting.push(pending),
                 Err(std::sync::mpsc::TryRecvError::Empty) => waiting.push(pending),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -145,38 +162,51 @@ impl NanoPdfApp {
         waiting.append(&mut self.pending_opens);
         self.pending_opens = waiting;
         self.settle_launch_layout();
+        if self.pending_opens.is_empty()
+            && let Some(id) = auto_login_doc
+        {
+            self.maybe_prompt_nanodoc_login_on_open(id);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn finish_pending_open(&mut self, pending: PendingOpen, kind: open_worker::ResultKind) {
+    fn finish_pending_open(&mut self, pending: PendingOpen, kind: open_worker::ResultKind) -> Option<DocId> {
         match kind {
             open_worker::ResultKind::ReadFailed(reason) => {
                 self.notify_fmt("Couldn't read {name}: {e}", &[("name", &pending.name), ("e", &reason)]);
+                None
             }
             open_worker::ResultKind::RemoteFailed(reason) => {
                 self.notify_fmt("Couldn't follow linked PDF: {reason}", &[("reason", &reason)]);
+                None
             }
             open_worker::ResultKind::RecoveryFailed(reason) => {
                 self.notify_fmt("Couldn't recover {name}: {e}", &[("name", &pending.name), ("e", &reason)]);
+                None
             }
             open_worker::ResultKind::Failed(reason) => {
                 self.notify_fmt("Couldn't open {name}: {reason}", &[("name", &pending.name), ("reason", &reason)]);
+                None
             }
-            open_worker::ResultKind::Conversion(bytes) => match self.open_converted(&pending.name, &bytes) {
-                Some(Ok(())) => {
-                    if let Some(command) = pending.then {
-                        self.execute(command);
+            open_worker::ResultKind::Conversion(bytes) => {
+                match self.open_converted(&pending.name, &bytes) {
+                    Some(Ok(())) => {
+                        if let Some(command) = pending.then {
+                            self.execute(command);
+                        }
                     }
+                    Some(Err(error)) => self.notify_fmt("Couldn't open {name}: {e}", &[("name", &pending.name), ("e", &error)]),
+                    None => {}
                 }
-                Some(Err(error)) => self.notify_fmt("Couldn't open {name}: {e}", &[("name", &pending.name), ("e", &error)]),
-                None => {}
-            },
+                None
+            }
             open_worker::ResultKind::Prepared { bytes, result } => match *result {
                 Ok(prepared) => match self.finish_open(&pending.name, pending.path.clone(), bytes.len(), prepared, pending.activate) {
                     Ok(id) => {
                         if pending.path.is_some() {
                             self.watch.known_as(id, pending.stamp);
                         }
+                        let has_after_open = pending.after_open.is_some();
                         if let Some(destination) = pending.after_open {
                             self.apply_remote_destination(destination);
                         }
@@ -192,8 +222,12 @@ impl NanoPdfApp {
                         if let Some(command) = pending.then {
                             self.execute(command);
                         }
+                        (pending.activate && pending.path.is_some() && pending.then.is_none() && !has_after_open).then_some(id)
                     }
-                    Err(error) => self.notify_fmt("Couldn't open {name}: {e}", &[("name", &pending.name), ("e", &error)]),
+                    Err(error) => {
+                        self.notify_fmt("Couldn't open {name}: {e}", &[("name", &pending.name), ("e", &error)]);
+                        None
+                    }
                 },
                 Err(error @ (nanopdf_render::OpenError::NeedsPassword | nanopdf_render::OpenError::WrongPassword)) => {
                     let password_error =
@@ -211,8 +245,12 @@ impl NanoPdfApp {
                         after_open: pending.after_open,
                         display_override: pending.display_override,
                     });
+                    None
                 }
-                Err(error) => self.notify_fmt("Couldn't open {name}: {e}", &[("name", &pending.name), ("e", &error.to_string())]),
+                Err(error) => {
+                    self.notify_fmt("Couldn't open {name}: {e}", &[("name", &pending.name), ("e", &error.to_string())]);
+                    None
+                }
             },
         }
     }
@@ -224,7 +262,7 @@ impl NanoPdfApp {
         bytes: std::sync::Arc<Vec<u8>>,
         password: Option<&str>,
         activate: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<DocId>, String> {
         use nanopdf_render::OpenError;
         let prepared = match self.session.prepare_open(name, path.clone(), bytes.clone(), password) {
             Ok(prepared) => prepared,
@@ -246,11 +284,58 @@ impl NanoPdfApp {
                     after_open: None,
                     display_override: None,
                 });
-                return Ok(());
+                return Ok(None);
             }
             Err(e) => return Err(e.to_string()),
         };
-        self.finish_open(name, path, bytes.len(), prepared, activate).map(|_| ())
+        self.finish_open(name, path, bytes.len(), prepared, activate).map(Some)
+    }
+
+    pub(crate) fn next_recent_timestamp(&mut self) -> i64 {
+        let now = chrono::Utc::now().timestamp_millis();
+        let next = now.max(self.recent_clock.saturating_add(1)).max(1);
+        self.recent_clock = next;
+        next
+    }
+
+    /// Open a document tab specifically to host a comparison workspace, without polluting
+    /// the standalone `recent` files list or triggering a standalone NanoDoc OCR parse upload.
+    pub(crate) fn open_compare_host_bytes(&mut self, name: &str, path: Option<String>, bytes: Vec<u8>) -> Result<DocId, String> {
+        let prepared = self.session.prepare_open(name, path.clone(), std::sync::Arc::new(bytes), None).map_err(|e| e.to_string())?;
+        self.commit_compare_host_prepared(path, prepared)
+    }
+
+    pub(crate) fn commit_compare_host_prepared(&mut self, path: Option<String>, prepared: nanopdf_engine::PreparedDocument) -> Result<DocId, String> {
+        let id = self.session.commit_open(prepared);
+        self.password_prompt = None;
+        self.session.set_reading_colors(id, self.reading_colors);
+        let doc = self.session.get(id).ok_or("the document could not be opened")?;
+        let view = DocView::new(id, &doc.info, self.view_defaults);
+        self.views.push(view);
+        self.active = Some(self.views.len() - 1);
+        self.sync_compare_right_panel();
+        self.all_tools_full = false;
+        self.apply_open_mode(true);
+        if let Some(p) = &path {
+            self.recent_check.opened(p);
+        }
+        self.clear_stale_doc_toast();
+        let out = self.session.take_js_output(id);
+        self.handle_js(id, out);
+        Ok(id)
+    }
+
+    fn apply_open_mode(&mut self, activate: bool) {
+        if activate && let Some(mode) = self.mode_override {
+            // Explicit mode options do not reset independent --tool / --left choices.
+            self.mode = mode;
+        } else if activate && self.mode != self.default_mode {
+            // Switch workspace like the mode bar, but a left panel the user (or `--left closed`)
+            // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
+            let left_open = self.left_open;
+            self.select_mode(self.default_mode);
+            self.left_open = left_open;
+        }
     }
 
     fn finish_open(
@@ -268,10 +353,15 @@ impl NanoPdfApp {
         self.session.set_reading_colors(id, self.reading_colors);
         let doc = self.session.get(id).ok_or("the document could not be opened")?;
         let pages = doc.info.pages.len();
-        // Acrobat opens straight to the Comments panel when a document has comments.
-        // Read mode opens with the panes closed; the rail still opens them (#932). A right panel
-        // the user closed stays closed (#1590).
         let opening_mode = self.mode_override.unwrap_or(self.default_mode);
+        let mut view = DocView::new(id, &doc.info, self.view_defaults);
+        view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
+        self.views.push(view);
+        if activate {
+            self.active = Some(self.views.len() - 1);
+            self.sync_compare_right_panel();
+        }
+        let Some(doc) = self.session.get(id) else { return Err("the document could not be opened".into()) };
         let initial = doc.initial_view();
         if activate && self.right.is_none() && !self.right_panel_closed && opening_mode != Mode::Read {
             self.right = if !doc.info.annotations.is_empty() {
@@ -283,11 +373,6 @@ impl NanoPdfApp {
             } else {
                 None
             };
-        }
-        let view = DocView::new(id, &doc.info, self.view_defaults);
-        self.views.push(view);
-        if activate {
-            self.active = Some(self.views.len() - 1);
         }
         self.apply_initial_view(self.views.len() - 1, &initial);
         // Where the reader left off wins over the file's own initial view (#1767).
@@ -314,16 +399,7 @@ impl NanoPdfApp {
         if activate {
             self.all_tools_full = false;
         }
-        if activate && let Some(mode) = self.mode_override {
-            // Explicit mode options do not reset independent --tool / --left choices.
-            self.mode = mode;
-        } else if activate && self.mode != self.default_mode {
-            // Switch workspace like the mode bar, but a left panel the user (or `--left closed`)
-            // closed stays closed, and an unchanged mode keeps the tool panel the user chose.
-            let left_open = self.left_open;
-            self.select_mode(self.default_mode);
-            self.left_open = left_open;
-        }
+        self.apply_open_mode(activate);
         if let Some(p) = path {
             #[cfg(target_os = "macos")]
             macos_association::repair(std::path::Path::new(&p));
@@ -331,6 +407,8 @@ impl NanoPdfApp {
             self.recent_check.opened(&p);
             self.recent.insert(0, RecentFile { name: name.to_string(), path: p.clone(), pages, size });
             self.recent.truncate(self.recent_limit);
+            let ts = self.next_recent_timestamp();
+            self.recent_timestamps.insert(p.clone(), ts);
             #[cfg(not(target_arch = "wasm32"))]
             self.start_nanodoc_parse(id, &p);
         }
@@ -339,6 +417,7 @@ impl NanoPdfApp {
         // Background documents keep their script output until their tab is selected: a print
         // or save request must never act on the current document instead.
         if activate {
+            self.clear_stale_doc_toast();
             let out = self.session.take_js_output(id);
             self.handle_js(id, out);
         }
@@ -358,18 +437,35 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn start_nanodoc_parse_attempt(&mut self, id: DocId, force: bool, retrying: bool) {
-        let settings = self.nanodoc_settings.clone();
-        if !settings.is_enabled() {
+        if !self.nanodoc_enabled_for(id) {
             return;
         }
+        let settings = self.nanodoc_settings.clone();
         let Some(source) = self.session.get(id) else { return };
         // Upload only a saved snapshot. The path is a filename hint, never reopened:
         // a changed/deleted file must not produce boxes for another revision.
         if source.dirty {
             return;
         }
+        if source.security_summary().is_some() || source.xfa.is_some() {
+            self.pending_nanodoc.retain(|job| job.id != id);
+            self.nanodoc_reparse_needed.remove(&id);
+            let kind = super::nanodoc::NanoDocFailureKind::UnsupportedDocument;
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
+            return;
+        }
+        if source.bytes.is_empty() || source.bytes.len() > nanodoc_client::MAX_UPLOAD_BYTES {
+            self.pending_nanodoc.retain(|job| job.id != id);
+            self.nanodoc_reparse_needed.remove(&id);
+            let kind = super::nanodoc::NanoDocFailureKind::FileTooLarge;
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
+            return;
+        }
         let bytes = source.bytes.clone();
         self.nanodoc_failures.remove(&id);
+        self.nanodoc_reparse_needed.remove(&id);
         let job = match self.session.nanodoc_job(id, settings) {
             Ok(job) => {
                 let scope = self
@@ -385,9 +481,10 @@ impl NanoPdfApp {
                     force,
                 )
             }
-            Err(error) => {
-                self.mark_nanodoc_parse_failed(id);
-                self.notify(error);
+            Err(_) => {
+                let kind = super::nanodoc::NanoDocFailureKind::Stage(super::nanodoc::NanoDocFailureStage::Preparing);
+                self.notify_for_doc(id, kind.toast_text(false));
+                self.mark_nanodoc_failed(id, kind);
                 return;
             }
         };
@@ -396,11 +493,12 @@ impl NanoPdfApp {
         let progress = nanodoc_client::ParseProgress::default();
         let worker_progress = progress.clone();
         let spawned = std::thread::Builder::new().name("nanodoc-parse".to_owned()).spawn(move || {
-            let _ = sender.send(job.run_cached_with_progress(worker_progress));
+            let _ = sender.send(job.run_cached_detailed_with_progress(worker_progress));
         });
-        if let Err(error) = spawned {
-            self.mark_nanodoc_parse_failed(id);
-            self.notify_fmt("NanoDoc optimization unavailable: {e}", &[("e", &error.to_string())]);
+        if spawned.is_err() {
+            let kind = super::nanodoc::NanoDocFailureKind::Stopped;
+            self.notify_for_doc(id, kind.toast_text(false));
+            self.mark_nanodoc_failed(id, kind);
             return;
         }
         self.pending_nanodoc.push(crate::PendingNanoDoc { id, bytes, receiver, progress, retrying });
@@ -408,13 +506,34 @@ impl NanoPdfApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn poll_pending_nanodoc(&mut self, ctx: &egui::Context) {
-        if let Some(receiver) = &self.nanodoc_cache_action {
-            match receiver.try_recv() {
+        if let Some(action) = &self.nanodoc_cache_action {
+            match action.receiver.try_recv() {
                 Ok(result) => {
+                    let target = action.target;
                     self.nanodoc_cache_action = None;
                     match result {
-                        Ok(0) => self.notify_tr("NanoDoc cached results cleared; task receipts retained"),
-                        Ok(_) => self.notify_tr("NanoDoc cached results cleared; busy tasks and task receipts retained"),
+                        Ok(0) => match target {
+                            super::nanodoc::ClearCacheTarget::Document(id) => {
+                                self.nanodoc_cache_sources.remove(&id);
+                                self.notify_tr("Cleared NanoDoc cache for this document. Reopening or reparsing will upload again.");
+                            }
+                            super::nanodoc::ClearCacheTarget::Compare { host_id } => {
+                                if let Some(cmp) = self.compare_for_mut(host_id) {
+                                    cmp.is_nanodoc_cache = false;
+                                }
+                                self.notify_tr("Cleared NanoDoc cache for this comparison. Reopening or recomparing will upload again.");
+                            }
+                            super::nanodoc::ClearCacheTarget::All => {
+                                self.nanodoc_cache_sources.clear();
+                                for sess in &mut self.compare_sessions {
+                                    if let Some(cmp) = &mut sess.state {
+                                        cmp.is_nanodoc_cache = false;
+                                    }
+                                }
+                                self.notify_tr("NanoDoc cached results and task receipts cleared");
+                            }
+                        },
+                        Ok(_) => self.notify_tr("NanoDoc cached results and task receipts cleared; busy tasks retained"),
                         Err(error) => self.notify(error),
                     }
                 }
@@ -429,24 +548,25 @@ impl NanoPdfApp {
         let pending = std::mem::take(&mut self.pending_nanodoc);
         let mut waiting = Vec::with_capacity(pending.len());
         for job in pending {
-            if !self.nanodoc_settings.is_enabled()
-                || !self.views.iter().any(|view| view.id == job.id)
-                || !self.session.get(job.id).is_some_and(|source| std::sync::Arc::ptr_eq(&source.bytes, &job.bytes))
+            if !self.nanodoc_enabled_for(job.id) || !self.session.get(job.id).is_some_and(|source| std::sync::Arc::ptr_eq(&source.bytes, &job.bytes))
             {
                 continue;
             }
             match job.receiver.try_recv() {
                 Ok(Ok(result)) => {
                     self.nanodoc_cache_sources.insert(job.id, result.source);
-                    if !self.apply_nanodoc_result(job.id, &result.result) {
-                        let retry = result.source != "uploaded" && !job.retrying;
-                        if retry {
+                    if let Err(selection_failure) = self.apply_nanodoc_result_detailed(job.id, &result.result) {
+                        let session_limit =
+                            matches!(selection_failure, Some(nanopdf_engine::nanodoc::SelectionFailure::MemoryLimit("64 MiB per session")));
+                        let retry = result.source != "uploaded" && !job.retrying && !session_limit;
+                        if retry && self.toast_doc == Some(job.id) {
                             // The processing stage describes recovery; do not leave the
                             // rejected cache's selection error visible after it succeeds.
                             self.toast = None;
+                            self.toast_doc = None;
                         }
-                        if let Err(error) = result.reject() {
-                            self.notify(error);
+                        if !session_limit && let Err(error) = result.reject() {
+                            self.notify_for_doc(job.id, error);
                         }
                         if retry {
                             // Reject first, then share a replacement produced by another
@@ -454,20 +574,27 @@ impl NanoPdfApp {
                             self.start_nanodoc_parse_attempt(job.id, false, true);
                             continue;
                         }
-                        self.mark_nanodoc_parse_failed(job.id);
+                        let kind = selection_failure
+                            .map(super::nanodoc::NanoDocFailureKind::from_selection_failure)
+                            .unwrap_or(super::nanodoc::NanoDocFailureKind::UnusableResult(None));
+                        self.mark_nanodoc_failed(job.id, kind);
                     }
                     if let Some(warning) = result.warning {
-                        self.notify(warning);
+                        self.notify_for_doc(job.id, warning);
                     }
                 }
                 Ok(Err(error)) => {
-                    self.mark_nanodoc_parse_failed(job.id);
-                    self.notify_fmt("NanoDoc optimization unavailable: {e}", &[("e", &error)]);
+                    let has_previous = self.nanodoc_document(job.id).is_some();
+                    let kind = super::nanodoc::NanoDocFailureKind::from_parse_error(&error);
+                    self.notify_for_doc(job.id, kind.toast_text(has_previous));
+                    self.mark_nanodoc_failed(job.id, kind);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => waiting.push(job),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.mark_nanodoc_parse_failed(job.id);
-                    self.notify_tr("NanoDoc parsing stopped. Please reparse the current file.");
+                    let has_previous = self.nanodoc_document(job.id).is_some();
+                    let kind = super::nanodoc::NanoDocFailureKind::Stopped;
+                    self.notify_for_doc(job.id, kind.toast_text(has_previous));
+                    self.mark_nanodoc_failed(job.id, kind);
                 }
             }
         }
@@ -487,7 +614,7 @@ impl NanoPdfApp {
         {
             let dialog = rfd::AsyncFileDialog::new().set_title(tl!("Attach a file").to_string());
             let target = self.active_ids().map(|(_, id)| id);
-            self.ask_one(pickers::Ask::File(dialog), target, |app, path| app.attach_file(&path));
+            self.ask_one_or_focus(pickers::Ask::File(dialog), target, |app, path| app.attach_file(&path));
         }
         #[cfg(target_arch = "wasm32")]
         self.notify_tr("Attaching files is not available on the web yet");
@@ -525,7 +652,7 @@ impl NanoPdfApp {
             }
             (Ok(bytes), false) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                self.ask_one(
+                self.ask_one_or_focus(
                     pickers::Ask::Save(rfd::AsyncFileDialog::new().set_file_name(crate::files::attachment_file_name(&att.name))),
                     None,
                     move |app, path| match crate::editing::write_atomically(&path.to_string_lossy(), &bytes) {
@@ -592,7 +719,7 @@ impl NanoPdfApp {
         match self.try_open(&p.name, p.path, p.bytes, Some(&pw), p.activate) {
             Err(e) => self.notify_fmt("Couldn't open {name}: {e}", &[("name", &p.name), ("e", &e.to_string())]),
             // A recovered encrypted document is open once its prompt is gone.
-            Ok(()) if self.password_prompt.is_none() => {
+            Ok(_) if self.password_prompt.is_none() => {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(path) = path_for_watch.as_deref()
                     && let Some(id) = self
@@ -624,7 +751,7 @@ impl NanoPdfApp {
             }
             // Wrong password: the new prompt is for the same bytes, so it keeps the snapshot
             // and the tool waiting for it.
-            Ok(()) => {
+            Ok(_) => {
                 if let Some(prompt) = self.password_prompt.as_mut() {
                     prompt.recovered = p.recovered;
                     prompt.then = p.then;
@@ -738,7 +865,7 @@ impl NanoPdfApp {
                 Ok(bytes) => {
                     let before = self.views.len();
                     let previous_prompt = self.password_prompt.as_ref().map(|p| p.bytes.clone());
-                    if let Err(error) = self.open_bytes(&name, Some(path.to_string()), bytes) {
+                    if let Err(error) = self.open_bytes_inner(&name, Some(path.to_string()), bytes, true, false) {
                         self.notify_fmt("Couldn't open {name}: {e}", &[("name", &name), ("e", &error)]);
                         return OpenOutcome::Failed;
                     }
@@ -760,6 +887,12 @@ impl NanoPdfApp {
                         }
                         if let Some(command) = then {
                             self.execute(command);
+                        }
+                        if self.ctx.is_some()
+                            && then.is_none()
+                            && let Some(doc) = self.views.last().map(|view| view.id)
+                        {
+                            self.maybe_prompt_nanodoc_login_on_open(doc);
                         }
                     } else {
                         // Open reported success but added no tab and raised no prompt; the
@@ -876,9 +1009,19 @@ impl NanoPdfApp {
             return;
         }
         self.remember_view(index);
-        let id = self.views.remove(index).id;
+        let id = self.views[index].id;
+        let affected_hosts: Vec<DocId> = self.compare_sessions.iter().filter(|s| s.involves(id)).map(|s| s.host_id).collect();
+        for host_id in affected_hosts {
+            self.clear_compare_session(host_id);
+        }
+        if self.compare_old == Some(id) {
+            self.compare_old = None;
+        }
+        self.views.remove(index);
         self.nanodoc_layers.remove(&id);
         self.nanodoc_failures.remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.nanodoc_reparse_needed.remove(&id);
         #[cfg(not(target_arch = "wasm32"))]
         self.pending_nanodoc.retain(|job| job.id != id);
         #[cfg(not(target_arch = "wasm32"))]
@@ -898,6 +1041,8 @@ impl NanoPdfApp {
             Some(a) if a >= self.views.len() => Some(self.views.len() - 1),
             other => other,
         };
+        self.sync_compare_right_panel();
+        self.clear_stale_doc_toast();
     }
 
     /// Moves the tab at `from` so it sits at `to` (#1537). The same document stays active

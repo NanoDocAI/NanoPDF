@@ -47,6 +47,38 @@ impl DocView {
         self.reset_coarse_state();
     }
 
+    /// Synchronize this view's zoom or fit mode from the peer pane during synchronized compare scrolling.
+    pub(crate) fn sync_zoom(&mut self, fit: Fit, zoom: f32, scroll: Option<Vec2>) {
+        match fit {
+            Fit::None => {
+                if !zoom.is_finite() {
+                    return;
+                }
+                let zoom = zoom.clamp(0.08, 64.0);
+                if let Some(offset) = scroll {
+                    self.zoom = zoom;
+                    self.fit = Fit::None;
+                    self.zoom_anchor = None;
+                    self.goto = None;
+                    self.sync_scroll = Some(offset);
+                    self.reset_coarse_state();
+                } else {
+                    self.set_zoom(zoom);
+                }
+            }
+            other => {
+                if self.fit != other {
+                    self.set_fit(other);
+                }
+                if let Some(offset) = scroll {
+                    self.goto = None;
+                    self.zoom_anchor = None;
+                    self.sync_scroll = Some(offset);
+                }
+            }
+        }
+    }
+
     /// Full screen, as Acrobat's Full Screen Mode (#379, #1459): one page at a time (or one
     /// spread, when two-page view was on: #1353), fitted to the screen, from the current page.
     /// The display it replaces is kept for [`Self::leave_presentation`]. A no-op while presenting.
@@ -375,6 +407,66 @@ impl DocView {
             }
         }
         rects
+    }
+
+    /// Continuous scroll content height and per-page layout rects (used by the compare diff rail).
+    pub(crate) fn compare_layout(&self, info: &DocInfo, ppp: f32) -> (Vec<Rect>, f32) {
+        let content_w = self.content_width(info, self.viewport_w.max(1.0));
+        let rects = self.layout(info, content_w, ppp);
+        let total_h = rects.iter().map(|r| r.bottom()).reduce(f32::max).map_or(0.0, |b| b + MARGIN);
+        (rects, total_h)
+    }
+
+    /// Vertical coordinate (in continuous scroll-content pixels) of a user-space rect on `page`.
+    pub(crate) fn compare_content_y(&self, info: &DocInfo, rects: &[Rect], page: usize, user_rect: [f64; 4]) -> Option<f32> {
+        let page_rect = *rects.get(page)?;
+        let page_info = info.pages.get(page)?;
+        let xf = super::PageXform { rect: page_rect, rot: self.page_rotation(page), pw: page_info.width.max(1.0), ph: page_info.height.max(1.0) };
+        Some(xf.user_rect_f64(info, page, user_rect).center().y)
+    }
+
+    /// Global continuous vertical scroll offset of this view (accounting for non-continuous single-page mode).
+    pub(crate) fn compare_global_scroll_y(&self, rects: &[Rect]) -> f32 {
+        if self.continuous { self.last_scroll.y } else { rects.get(self.current).map_or(0.0, |r| (r.top() - MARGIN).max(0.0)) + self.last_scroll.y }
+    }
+
+    /// Screen rectangle of a user-space comparison target on `page` plus the enclosing page's
+    /// screen rectangle, without viewport clipping. When `page` is scrolled off-screen in
+    /// continuous mode, reconstructs both from the document layout so leader polylines can extend
+    /// toward off-screen highlights and bend at the page edge (Web SDK 0.2.18).
+    pub(crate) fn compare_target_and_page_screen_rects(&self, info: &DocInfo, page: usize, user_rect: [f64; 4], ppp: f32) -> Option<(Rect, Rect)> {
+        let page_info = info.pages.get(page)?;
+        if let Some(xf) = self.page_xform(page) {
+            return Some((xf.user_rect_f64(info, page, user_rect), xf.rect));
+        }
+        let vp = self.viewport_rect();
+        if !vp.is_positive() {
+            return None;
+        }
+        if self.continuous {
+            let (rects, _) = self.compare_layout(info, ppp);
+            let page_rect = *rects.get(page)?;
+            let screen_page_rect = page_rect.translate(vp.min.to_vec2() - self.last_scroll);
+            let xf = super::PageXform {
+                rect: screen_page_rect,
+                rot: self.page_rotation(page),
+                pw: page_info.width.max(1.0),
+                ph: page_info.height.max(1.0),
+            };
+            return Some((xf.user_rect_f64(info, page, user_rect), screen_page_rect));
+        }
+        if page < self.current {
+            Some((Rect::from_min_max(pos2(vp.center().x - 10.0, vp.top() - 4.0), pos2(vp.center().x + 10.0, vp.top() - 2.0)), vp))
+        } else if page > self.current {
+            Some((Rect::from_min_max(pos2(vp.center().x - 10.0, vp.bottom() + 2.0), pos2(vp.center().x + 10.0, vp.bottom() + 4.0)), vp))
+        } else {
+            None
+        }
+    }
+
+    /// Screen rectangle of a user-space comparison target on `page`, without viewport clipping.
+    pub(crate) fn compare_target_screen_rect(&self, info: &DocInfo, page: usize, user_rect: [f64; 4], ppp: f32) -> Option<Rect> {
+        self.compare_target_and_page_screen_rects(info, page, user_rect, ppp).map(|(target, _)| target)
     }
 }
 

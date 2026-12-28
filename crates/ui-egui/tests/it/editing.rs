@@ -4156,6 +4156,61 @@ fn the_edit_panel_back_arrow_applies_an_open_paragraph_and_puts_edit_text_down()
     assert_edit_text_put_down_and_the_paragraph_applied(h.state());
 }
 
+#[test]
+fn the_edit_panel_close_applies_an_open_paragraph_and_puts_edit_text_down() {
+    let mut h = harness(1, |_| {});
+    edit_tab_with_an_open_paragraph(&mut h);
+    h.get_by_label("Close panel").click();
+    h.run_steps(3);
+    assert!(!h.state().left_open);
+    assert_eq!(h.state().mode, nanopdf_ui_egui::Mode::AllTools);
+    assert_edit_text_put_down_and_the_paragraph_applied(h.state());
+}
+
+/// Merely opening a paragraph must keep the enhanced snapshot usable after leaving Edit.
+#[test]
+fn leaving_an_unchanged_paragraph_allows_layout_without_picking_select() {
+    for exit in ["back", "close", "tab-close"] {
+        let mut h = harness(1, |app| {
+            app.set_nanodoc_settings(nanodoc_client::NanoDocSettings { access_token: "oat_synthetic".into(), ..Default::default() });
+            let result = nanodoc_client::ParseResult {
+                markdown: String::new(),
+                result_json: Some(serde_json::json!({"items":[{
+                    "type":"paragraph", "locations":[{"page":1,"box":[10,10,40,20]}], "text":"Page 1"
+                }]})),
+            };
+            assert!(app.apply_nanodoc_result(app.views[0].id, &result));
+            app.set_option("nanodoc-overlay", "on").unwrap();
+        });
+        let id = h.state().views[0].id;
+        let before = h.state().session.get(id).unwrap().bytes.clone();
+        if exit == "tab-close" {
+            support::outside_menus(&h, "Edit").click();
+            h.run_steps(3);
+        }
+        assert!(h.state_mut().execute("edit.edit_text"));
+        h.run_steps(3);
+        let page = h.state().views[0].page_screen_rect(0).unwrap();
+        let at = egui::pos2(page.left() + 40.0 / 200.0 * page.width(), page.top() + 142.0 / 300.0 * page.height());
+        click_at(&mut h, at);
+        h.run_steps(3);
+        assert!(h.state().views[0].line_editor.is_some(), "paragraph opens ({exit})");
+        h.get_by_label(if exit == "back" { "Back to all tools" } else { "Close panel" }).click();
+        h.run_steps(3);
+        assert!(h.state().views[0].line_editor.is_none(), "paragraph closes ({exit})");
+        assert_eq!(h.state().quick_tool, nanopdf_ui_egui::QuickTool::Select);
+        assert_eq!(h.state().session.get(id).unwrap().bytes.as_ref(), before.as_ref(), "no PDF edit ({exit})");
+        h.get_by_label("NanoDoc: block copying available");
+        h.get_by_label("Show NanoDoc layout blocks").click();
+        h.run_steps(3);
+        assert_eq!(
+            h.get_by_label("Show NanoDoc layout blocks").accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True),
+            "layout can be enabled immediately ({exit})"
+        );
+    }
+}
+
 /// Organize pages, opened under the Edit tab, leaves Edit the same way through its own back arrow.
 #[test]
 fn the_organize_back_arrow_applies_an_open_paragraph_and_puts_edit_text_down() {

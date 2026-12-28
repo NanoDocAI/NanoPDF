@@ -103,6 +103,10 @@ mod macos {
     use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSString};
 
+    fn html_document(fragment: &str) -> String {
+        format!("<html><head><meta charset=\"utf-8\"></head><body>{fragment}</body></html>")
+    }
+
     pub(super) fn write(board: &NSPasteboard, copy: &ClipboardPayload) -> Result<WriteReport, arboard::Error> {
         // Prepare a single item before replacing clipboard contents. A failed rich format
         // cannot abort the plain-text representation or retain an old selection's type.
@@ -110,9 +114,10 @@ mod macos {
         if !item.setString_forType(&NSString::from_str(&copy.plain_text), &NSString::from_str("public.utf8-plain-text")) {
             return Err(arboard::Error::ConversionFailure);
         }
+        let html = copy.html.as_deref().map(html_document);
         let mut failures = Vec::new();
         for (format, kind, value) in [
-            (ClipboardFormat::Html, "public.html", copy.html.as_deref()),
+            (ClipboardFormat::Html, "public.html", html.as_deref()),
             (ClipboardFormat::Rtf, "public.rtf", copy.rtf.as_deref()),
             (ClipboardFormat::Tsv, "public.utf8-tab-separated-values-text", copy.tsv.as_deref()),
         ] {
@@ -138,9 +143,10 @@ mod macos {
             let copy =
                 nanopdf_engine::clipboard::build(&[nanopdf_engine::clipboard::ClipboardFragment::Table(vec![vec!["a".into()]])]).unwrap().payload;
             write(&board, &copy).unwrap();
+            let expected_html = copy.html.as_deref().map(html_document);
             for (kind, expected) in [
                 ("public.utf8-plain-text", Some(copy.plain_text.as_str())),
-                ("public.html", copy.html.as_deref()),
+                ("public.html", expected_html.as_deref()),
                 ("public.rtf", copy.rtf.as_deref()),
                 ("public.utf8-tab-separated-values-text", copy.tsv.as_deref()),
             ] {

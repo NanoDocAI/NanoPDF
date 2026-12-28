@@ -243,13 +243,14 @@ fn page_gaps_comparison_harness() -> Harness<'static, NanoPdfApp> {
         app.set_option("zoom", "50").unwrap();
         app.compare_old = Some(app.views[0].id);
         app.run_compare();
+        app.cancel_nanodoc_login();
         app
     });
     h.run_steps(4);
     let at = h.state().views[0].viewport_rect().center();
     h.event(egui::Event::PointerMoved(at));
     h.run_steps(2);
-    assert_eq!(h.state().compare.as_ref().unwrap().leader, 0);
+    assert_eq!(h.state().active_compare().unwrap().leader, 0);
     assert_eq!(h.state().active, Some(1));
     h
 }

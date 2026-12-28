@@ -155,7 +155,7 @@ use state::CopyPage;
 use state::OpenRequest;
 pub use state::{
     CustomDraft, Dialog, DuplicateDraft, LeftPanel, LinkOrigin, Mode, NumberDraft, OpenOutcome, PageClip, PagePropsDraft, PasswordPrompt,
-    PendingLink, PendingRemoteLink, PropsTab, QuickTool, RECENT_FILES_DEFAULT, RECENT_FILES_MAX, RecentFile, RightPanel, UnlockPrompt,
+    PendingLink, PendingRemoteLink, PropsTab, QuickTool, RECENT_FILES_DEFAULT, RECENT_FILES_MAX, RecentCompare, RecentFile, RightPanel, UnlockPrompt,
 };
 use state::{DocumentCopyJob, GridFile};
 pub use tools::bulk_fields;
@@ -181,7 +181,7 @@ use workflows::a11y_ui;
 use workflows::actions_ui;
 use workflows::combine_grid;
 use workflows::combine_ui;
-use workflows::compare_ui;
+pub use workflows::compare_ui;
 use workflows::create_ui;
 use workflows::export_ui;
 use workflows::files;
@@ -226,7 +226,7 @@ impl DocumentCopy {
                     ctx.request_repaint();
                 }
             });
-            spawned.map_err(|error| format!("Could not start the copy worker: {error}"))?;
+            spawned.map_err(|error| crate::i18n::fmt(tl!("Could not start the copy worker: {error}"), &[("error", &error.to_string())]))?;
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -263,7 +263,7 @@ struct PendingOpen {
 struct PendingNanoDoc {
     id: DocId,
     bytes: std::sync::Arc<Vec<u8>>,
-    receiver: std::sync::mpsc::Receiver<Result<nanodoc_client::CachedParse, String>>,
+    receiver: std::sync::mpsc::Receiver<Result<nanodoc_client::CachedParse, nanodoc_client::ParseError>>,
     progress: nanodoc_client::ParseProgress,
     retrying: bool,
 }
@@ -275,7 +275,10 @@ pub struct NanoPdfApp {
     /// NanoDoc OCR layers, populated only when an API key is configured.
     nanodoc_layers: std::collections::HashMap<DocId, std::sync::Arc<nanopdf_engine::nanodoc::NanoDocSelection>>,
     /// Snapshot-bound failures; weak references never keep old PDF bytes alive after edits.
-    nanodoc_failures: std::collections::HashMap<DocId, std::sync::Weak<Vec<u8>>>,
+    nanodoc_failures: std::collections::HashMap<DocId, app::nanodoc::NanoDocFailure>,
+    /// Documents reloaded from disk whose previous NanoDoc layer no longer matches the new bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    nanodoc_reparse_needed: std::collections::HashMap<DocId, std::sync::Weak<Vec<u8>>>,
     nanodoc_settings: nanodoc_client::NanoDocSettings,
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_account_ui: app::nanodoc_account::AccountUi,
@@ -284,11 +287,13 @@ pub struct NanoPdfApp {
     #[cfg(not(target_arch = "wasm32"))]
     nanodoc_cache: nanodoc_client::NanoDocCache,
     #[cfg(not(target_arch = "wasm32"))]
+    nanodoc_diff_cache: nanopdf_engine::nanodoc::DiffCache,
+    #[cfg(not(target_arch = "wasm32"))]
     nanodoc_cache_sources: std::collections::HashMap<DocId, &'static str>,
     #[cfg(not(target_arch = "wasm32"))]
-    nanodoc_cache_action: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
-    /// Session-only visual inspection; never becomes a PDF annotation or enables uploads.
-    nanodoc_overlay: bool,
+    nanodoc_cache_action: Option<app::nanodoc::PendingNanoDocCacheClear>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) orphaned_compare_jobs: Vec<workflows::compare_ui::PendingCompare>,
     pub views: Vec<DocView>,
     pub(crate) closed_tabs: Vec<String>,
     /// `None` shows the Home tab.
@@ -390,6 +395,9 @@ pub struct NanoPdfApp {
     /// tab coming to the front (Home, a document, Combine files) puts the view away.
     all_tools_tab: (Option<DocId>, bool),
     pub recent: Vec<RecentFile>,
+    pub recent_compares: Vec<RecentCompare>,
+    pub(crate) recent_timestamps: std::collections::HashMap<String, i64>,
+    pub(crate) recent_clock: i64,
     /// How many recent files to keep, 0 for no list (Preferences ▸ Documents and view, #5572).
     pub recent_limit: usize,
     /// Preferences: reopen the files that were open when NanoPDF last closed (#442).
@@ -409,6 +417,8 @@ pub struct NanoPdfApp {
     /// Preferences: tell the user, above the pages, that a document is secured (its security
     /// settings restrict changes). Off only hides that notice (#4035); kept in the settings.
     pub show_secured_notice: bool,
+    /// Preferences: whether opening a document enables NanoDoc page enhancement by default.
+    pub nanodoc_auto_enable: bool,
     /// Preferences: open every document at Default zoom and Default page display, whatever
     /// layout or zoom it asks for (#1618).
     pub always_default_view: bool,
@@ -440,6 +450,8 @@ pub struct NanoPdfApp {
     /// Search query for the Pin a tool selection dialog.
     pub pin_tool_search: String,
     pub toast: Option<(String, f64)>,
+    /// Document that owns the current toast when it reports a tab-scoped status (such as NanoDoc).
+    toast_doc: Option<DocId>,
     /// The form script message the toast shows now, if it shows one: drawn with its title and
     /// icon (#4293).
     pub toast_script: Option<nanopdf_engine::js::Message>,
@@ -541,9 +553,13 @@ pub struct NanoPdfApp {
     pub action_files_override: Option<Vec<String>>,
     /// Standards ▸ PDF/A: level and last result.
     pub pdfa: standards_ui::PdfaState,
-    /// Compare files: the chosen older document and the last result.
+    /// Compare files: the chosen older document, dialog draft, and active comparison sessions.
     pub compare_old: Option<DocId>,
-    pub compare: Option<compare_ui::CompareState>,
+    pub compare_draft: compare_ui::CompareDialogDraft,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pending_compare_open: Option<compare_ui::PendingCompareOpen>,
+    pub compare_sessions: Vec<compare_ui::CompareSession>,
+    pub(crate) compare_panel_tab: Option<DocId>,
     /// The JavaScript console and the Document JavaScripts draft.
     pub js_console: js_ui::JsConsole,
     pub doc_js: js_ui::DocJsDraft,

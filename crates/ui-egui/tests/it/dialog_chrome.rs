@@ -252,3 +252,29 @@ fn page_hover_cursors_stay_off_while_a_dialog_is_open() {
     h.run_steps(2);
     assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::Default, "nothing under the dialog's backdrop can be clicked");
 }
+
+#[test]
+fn overwrite_changed_stays_compact_after_taller_dialog() {
+    use nanopdf_ui_egui::Dialog;
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|_cc| {
+        let mut app = NanoPdfApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("doc.pdf", None, fixture()).unwrap();
+        app.set_option("dialog", "properties").unwrap();
+        app
+    });
+    h.run_steps(4);
+    let tall = card(&h, "dialog");
+    assert!(tall.height() > 350.0, "expected a tall prior dialog, got {tall:?}");
+
+    h.state_mut().set_option("dialog", "none").unwrap();
+    h.run_steps(2);
+
+    h.state_mut().dialog = Some(Dialog::OverwriteChanged);
+    h.run_steps(4);
+
+    let small = card(&h, "dialog");
+    let cancel = h.get_by_role_and_label(Role::Button, "Cancel").rect();
+    assert!(small.height() < 240.0, "OverwriteChanged card stretched to {small:?} after {tall:?}");
+    assert!(small.bottom() - cancel.bottom() <= 24.0, "Cancel {cancel:?} should sit at the bottom of {small:?}");
+}

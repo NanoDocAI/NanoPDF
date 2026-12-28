@@ -384,7 +384,7 @@ impl Session {
 
     /// A new file (Combine, Extract, Split, Create) as bytes, checked like a save before anyone
     /// writes it (#1698, #2166): it reopens, and shows the pages it was built from.
-    fn write_new(&self, doc: &nanopdf_cos::Document) -> Result<Arc<Vec<u8>>, EditError> {
+    pub(crate) fn write_new(&self, doc: &nanopdf_cos::Document) -> Result<Arc<Vec<u8>>, EditError> {
         let bytes = self.write_unchecked(doc)?;
         let expected = nanopdf_organize::page_count(doc)?;
         nanopdf_cos::Document::open(bytes.clone()).map_err(|e| EditError::Reopen(e.to_string()))?;

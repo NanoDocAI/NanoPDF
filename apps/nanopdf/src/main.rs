@@ -454,6 +454,12 @@ fn app_creator<'a>(
                 log::warn!("--{k} {v}: {e}");
             }
         }
+        if !create_images
+            && !files.is_empty()
+            && let Some((_, id)) = app.active_ids()
+        {
+            app.maybe_prompt_nanodoc_login_on_open(id);
+        }
         Ok(Box::new(app))
     })
 }

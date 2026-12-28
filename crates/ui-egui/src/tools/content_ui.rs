@@ -900,7 +900,7 @@ impl crate::NanoPdfApp {
                     .add_filter(tl!("Images"), &["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"])
                     .set_title(title);
                 let target = self.active_ids().map(|(_, id)| id);
-                self.ask_one(crate::pickers::Ask::File(dialog), target, read);
+                self.ask_one_or_focus(crate::pickers::Ask::File(dialog), target, read);
             }
         }
     }
@@ -948,9 +948,13 @@ impl crate::NanoPdfApp {
 
     /// Copy Image: image `index` on `page`, at its own resolution, to the clipboard.
     pub fn copy_page_image(&mut self, page: usize, index: usize) -> bool {
+        let Some((_, id)) = self.active_ids() else { return false };
+        self.copy_page_image_for(id, page, index)
+    }
+
+    pub(crate) fn copy_page_image_for(&mut self, id: nanopdf_engine::DocId, page: usize, index: usize) -> bool {
         // A newer copy wins over a whole-document copy still reading its pages.
         self.document_copy = None;
-        let Some((_, id)) = self.active_ids() else { return false };
         if !self.may_copy(id) {
             return false;
         }

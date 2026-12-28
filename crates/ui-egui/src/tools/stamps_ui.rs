@@ -147,7 +147,7 @@ impl NanoPdfApp {
                     let dialog = rfd::AsyncFileDialog::new()
                         .add_filter(tl!("PDF or image"), &["pdf", "png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"])
                         .set_title(tl!("Select a file for the stamp"));
-                    self.ask_one(crate::pickers::Ask::File(dialog), None, read);
+                    self.ask_one_or_focus(crate::pickers::Ask::File(dialog), None, read);
                 }
             }
         }

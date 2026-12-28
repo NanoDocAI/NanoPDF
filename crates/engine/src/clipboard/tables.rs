@@ -152,7 +152,7 @@ mod tests {
         let html = copied.html.unwrap();
         assert_eq!(html.matches("<table ").count(), 1);
         assert_eq!(html.matches("<tr>").count(), 2);
-        assert!(html.contains("<td width=\"300\" style=\"width:225.00pt\" colspan=\"2\">Label</td>"));
+        assert!(html.contains("<td width=\"300\" style=\"width:225.00pt;border:1px solid #000\" colspan=\"2\">Label</td>"));
         assert_eq!(nanodoc_client::selection::table_rows(&html), vec![vec!["Label", "", "begin\nmiddle\nend"], vec!["", "", "new row"]]);
         let rtf = copied.rtf.unwrap();
         assert_eq!(rtf.matches("\\trowd").count(), 2);

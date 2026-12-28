@@ -9072,3 +9072,283 @@ fn content_after_an_inline_image_holding_ei_is_still_read() {
     // `EI` inside the data was not taken for the end.
     assert!(page.contains("AFTER"), "the content after the image was lost: {page:?}");
 }
+
+/// A synthetic scan with a single source-pixel vertical stroke that nearest 2:1 sampling misses.
+/// Generated in memory; no external document or font is part of the fixture.
+fn scan_minification_fixture(size: usize, rgb: bool, hint: &str, rotation: u16) -> Arc<Vec<u8>> {
+    let samples: Vec<u8> =
+        (0..size * size).flat_map(|i| std::iter::repeat_n(if i % size == size / 4 { 0 } else { 255 }, if rgb { 3 } else { 1 })).collect();
+    let image = hex(&samples);
+    let side = size / 2;
+    let space = if rgb { "DeviceRGB" } else { "DeviceGray" };
+    let content = format!("q {side} 0 0 {side} 0 0 cm /Im0 Do Q");
+    let mask = if hint.contains("6 0 R") {
+        let samples = "ff".repeat(size * size);
+        format!(
+            "6 0 obj << /Type /XObject /Subtype /Image /Width {size} /Height {size} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >> stream\n{samples}>\nendstream endobj\n",
+            samples.len() + 1
+        )
+    } else {
+        String::new()
+    };
+    Arc::new(format!(
+        "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+         2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] /Rotate {rotation} /Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >> endobj\n\
+         4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n\
+         5 0 obj << /Type /XObject /Subtype /Image /Width {size} /Height {size} /ColorSpace /{space} /BitsPerComponent 8 {hint} /Filter /ASCIIHexDecode /Length {} >> stream\n{image}>\nendstream endobj\n\
+         {mask}trailer << /Root 1 0 R >>\n%%EOF\n", content.len(), image.len() + 1
+    ).into_bytes())
+}
+
+fn scan_shot(bytes: Arc<Vec<u8>>, config: RenderConfig, scale: f32, tag: u64) -> RenderedPage {
+    let page = PageRenderer::new(bytes, config).render(RenderRequest { scale, tag, ..Default::default() });
+    assert!(page.error.is_none(), "{:?}", page.error);
+    page
+}
+
+/// A standalone 1-bit text layer, including the short strips produced by MRC scanners.
+fn stencil_scan_fixture(width: usize, height: usize, hint: &str, rotation: u16, opacity: f32) -> Arc<Vec<u8>> {
+    let samples: Vec<u8> = (0..height)
+        .flat_map(|_| {
+            (0..width / 8).map(|x| {
+                if x == width / 32 {
+                    0x7f
+                } else if x == width / 16 {
+                    0
+                } else {
+                    255
+                }
+            })
+        })
+        .collect();
+    let image = hex(&samples);
+    let (w, h) = (width / 2, height / 2);
+    let content = format!("/GS gs 0 0 1 rg q {w} 0 0 {h} 0 0 cm /Im0 Do Q");
+    Arc::new(format!(
+        "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+         2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {rotation} /Contents 4 0 R /Resources << /ExtGState << /GS << /ca {opacity} >> >> /XObject << /Im0 5 0 R >> >> >> endobj\n\
+         4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n\
+         5 0 obj << /Type /XObject /Subtype /Image /Width {width} /Height {height} /ImageMask true /BitsPerComponent 1 {hint} /Filter /ASCIIHexDecode /Length {} >> stream\n{image}>\nendstream endobj\n\
+         trailer << /Root 1 0 R >>\n%%EOF\n", content.len(), image.len() + 1
+    ).into_bytes())
+}
+
+#[test]
+fn screen_stencil_scan_minification_preserves_coverage_and_opacity() {
+    for height in [32, 256] {
+        for opacity in [1.0, 0.5, 0.25] {
+            let bytes = stencil_scan_fixture(256, height, "", 0, opacity);
+            let original = scan_shot(bytes.clone(), RenderConfig::default(), 1.0, 0);
+            let screen = scan_shot(bytes, RenderConfig::default().on_screen(), 1.0, 0);
+            let row = screen.height as usize / 2 * screen.width as usize;
+            let stroke = (row + 32) * 4;
+            assert_eq!(original.rgba[stroke], 255, "nearest sampling misses the thin stroke");
+            assert!(screen.rgba[stroke] < 250, "thin stencil stroke disappeared: height={height}, opacity={opacity}");
+            assert_eq!(screen.rgba[stroke + 2], 255, "blue ink must not acquire a black fringe");
+            let solid = (row + 65) * 4;
+            let expected = (255.0 * (1.0 - opacity)).round() as i16;
+            assert!((i16::from(screen.rgba[solid]) - expected).abs() <= 2, "opacity applied more than once: {:?}", &screen.rgba[solid..solid + 4]);
+            assert_eq!(&screen.rgba[(row + 96) * 4..][..4], &[255; 4]);
+        }
+    }
+}
+
+#[test]
+fn screen_stencil_scan_minification_respects_sampling_and_printing() {
+    for (width, height, hint) in [(256, 256, "/Interpolate false"), (256, 32, "/I false"), (256, 256, "/Interpolate true"), (32, 32, "")] {
+        let bytes = stencil_scan_fixture(width, height, hint, 0, 1.0);
+        let original = scan_shot(bytes.clone(), RenderConfig::default(), 1.0, 0);
+        let screen = scan_shot(bytes, RenderConfig::default().on_screen(), 1.0, 0);
+        assert_eq!(screen.rgba, original.rgba, "{width}x{height}, hint={hint}");
+    }
+    let bytes = stencil_scan_fixture(256, 256, "", 0, 1.0);
+    for (scale, tag) in [(2.0, 0), (3.0, 0), (1.0, PRINT_TAG)] {
+        assert_eq!(
+            scan_shot(bytes.clone(), RenderConfig::default(), scale, tag).rgba,
+            scan_shot(bytes.clone(), RenderConfig::default().on_screen(), scale, tag).rgba
+        );
+    }
+}
+
+#[test]
+fn screen_stencil_scan_minification_tiles_match_rotated_whole_pages() {
+    for rotation in [0, 90, 180, 270] {
+        for scale in [0.875, 1.0, 1.375] {
+            let mut renderer = PageRenderer::new(stencil_scan_fixture(256, 256, "", rotation, 0.5), RenderConfig::default().on_screen());
+            let whole = renderer.render(RenderRequest { scale, ..Default::default() });
+            let tile = renderer.render(RenderRequest { scale, tile: Some(Tile { x: 23, y: 27, w: 80, h: 80 }), ..Default::default() });
+            assert!(whole.error.is_none() && tile.error.is_none());
+            assert_eq!((tile.width, tile.height), (80, 80));
+            for y in 0..80 {
+                let start = ((y + 27) * whole.width as usize + 23) * 4;
+                assert_eq!(
+                    &tile.rgba[y * 80 * 4..(y + 1) * 80 * 4],
+                    &whole.rgba[start..start + 80 * 4],
+                    "rotation={rotation}, scale={scale}, row={y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn screen_stencil_scan_minification_keeps_pattern_paint_and_annotations() {
+    let original_content = "/GS gs 0 0 1 rg q 128 0 0 128 0 0 cm /Im0 Do Q";
+    let pattern = "0 0 1 rg 0 0 8 8 re f";
+    let contexts = [
+        (
+            "/Pattern cs /P1 scn q 128 0 0 128 0 0 cm /Im0 Do Q",
+            "/Pattern << /P1 6 0 R >>",
+            "",
+            format!(
+                "6 0 obj << /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 8 8] /XStep 8 /YStep 8 /Resources << >> /Length {} >> stream\n{pattern}\nendstream endobj\n",
+                pattern.len()
+            ),
+        ),
+        (
+            "",
+            "",
+            "/Annots [7 0 R]",
+            format!(
+                "6 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 128 128] /Resources << /ExtGState << /GS << /ca 1 >> >> /XObject << /Im0 5 0 R >> >> /Length {} >> stream\n{original_content}\nendstream endobj\n7 0 obj << /Type /Annot /Subtype /Stamp /Rect [0 0 128 128] /AP << /N 6 0 R >> >> endobj\n",
+                original_content.len()
+            ),
+        ),
+    ];
+    for (content, resources, annots, objects) in contexts {
+        let base = stencil_scan_fixture(256, 256, "", 0, 1.0);
+        let pdf = String::from_utf8(base.as_ref().clone())
+            .unwrap()
+            .replace(
+                &format!("/Length {} >> stream\n{original_content}\nendstream", original_content.len()),
+                &format!("/Length {} >> stream\n{content}\nendstream", content.len()),
+            )
+            .replace("/Resources << /ExtGState", &format!("{annots} /Resources << {resources} /ExtGState"))
+            .replace("trailer <<", &format!("{objects}trailer <<"));
+        let bytes = Arc::new(pdf.into_bytes());
+        let native = scan_shot(bytes.clone(), RenderConfig::default(), 2.0, 0);
+        assert!(native.rgba.as_chunks::<4>().0.iter().any(|px| px[0] < 64), "fixture must paint ink: {annots} {resources}");
+        assert_eq!(
+            scan_shot(bytes.clone(), RenderConfig::default(), 1.0, 0).rgba,
+            scan_shot(bytes, RenderConfig::default().on_screen(), 1.0, 0).rgba
+        );
+    }
+}
+
+#[test]
+fn screen_scan_minification_preserves_thin_strokes() {
+    for rgb in [false, true] {
+        let bytes = scan_minification_fixture(256, rgb, "", 0);
+        let original = scan_shot(bytes.clone(), RenderConfig::default(), 1.0, 0);
+        let screen = scan_shot(bytes, RenderConfig::default().on_screen(), 1.0, 0);
+        assert_eq!((screen.width, screen.height), (128, 128));
+        let stroke = (64 * 128 + 32) * 4;
+        assert_eq!(original.rgba[stroke], 255, "nearest sampling misses the stroke");
+        assert!((64..=220).contains(&screen.rgba[stroke]), "the half-pixel stroke must retain coverage, rgb={rgb}: {}", screen.rgba[stroke]);
+        assert_eq!(&screen.rgba[(64 * 128 + 96) * 4..][..4], &[255; 4], "blank paper stays white");
+    }
+}
+
+#[test]
+fn screen_scan_minification_keeps_explicit_sampling_masks_and_small_images() {
+    for (size, hint) in [
+        (256, "/Interpolate false"),
+        (256, "/I false"),
+        (256, "/Interpolate true"),
+        (256, "/Mask [255 255]"),
+        (256, "/SMask 6 0 R"),
+        (256, "/Mask 6 0 R"),
+        (32, ""),
+    ] {
+        let bytes = scan_minification_fixture(size, false, hint, 0);
+        let original = scan_shot(bytes.clone(), RenderConfig::default(), 1.0, 0);
+        let screen = scan_shot(bytes, RenderConfig::default().on_screen(), 1.0, 0);
+        assert_eq!(screen.rgba, original.rgba, "size={size}, hint={hint}");
+    }
+}
+
+#[test]
+fn screen_scan_minification_keeps_native_pixels_magnification_and_print_sampling() {
+    let bytes = scan_minification_fixture(256, false, "", 0);
+    for (scale, tag) in [(2.0, 0), (3.0, 0), (1.0, PRINT_TAG)] {
+        let original = scan_shot(bytes.clone(), RenderConfig::default(), scale, tag);
+        let screen = scan_shot(bytes.clone(), RenderConfig::default().on_screen(), scale, tag);
+        assert_eq!(screen.rgba, original.rgba, "scale={scale}, tag={tag}");
+    }
+}
+
+#[test]
+fn screen_scan_minification_tiles_match_rotated_whole_pages() {
+    for (rotation, scale) in [0, 90, 180, 270].into_iter().flat_map(|rotation| [0.875, 1.0, 1.375].map(|scale| (rotation, scale))) {
+        let bytes = scan_minification_fixture(256, false, "", rotation);
+        let mut renderer = PageRenderer::new(bytes, RenderConfig::default().on_screen());
+        let whole = renderer.render(RenderRequest { scale, ..Default::default() });
+        let tile = renderer.render(RenderRequest { scale, tile: Some(Tile { x: 23, y: 27, w: 80, h: 80 }), ..Default::default() });
+        assert!(whole.error.is_none() && tile.error.is_none());
+        assert_eq!((tile.width, tile.height), (80, 80));
+        for y in 0..80 {
+            let start = ((y + 27) * whole.width as usize + 23) * 4;
+            assert_eq!(&tile.rgba[y * 80 * 4..(y + 1) * 80 * 4], &whole.rgba[start..start + 80 * 4], "rotation={rotation}, row={y}");
+        }
+    }
+}
+
+#[test]
+fn screen_scan_minification_keeps_large_type3_and_pattern_images() {
+    let image_content = "q 128 0 0 128 0 0 cm /Im0 Do Q";
+    let glyph = format!("128 0 d0 {image_content}");
+    let contexts = [
+        (
+            "BT /F1 1 Tf 0 0 Td (A) Tj ET",
+            "/Font << /F1 6 0 R >>",
+            format!(
+                "6 0 obj << /Type /Font /Subtype /Type3 /FontBBox [0 0 128 128] /FontMatrix [1 0 0 1 0 0] /FirstChar 65 /LastChar 65 /Widths [128] /Encoding << /Differences [65 /A] >> /CharProcs << /A 7 0 R >> /Resources << /XObject << /Im0 5 0 R >> >> >> endobj\n\
+                 7 0 obj << /Length {} >> stream\n{glyph}\nendstream endobj\n",
+                glyph.len()
+            ),
+        ),
+        (
+            "/Pattern cs /P1 scn 0 0 128 128 re f",
+            "/Pattern << /P1 6 0 R >>",
+            format!(
+                "6 0 obj << /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 128 128] /XStep 128 /YStep 128 /Resources << /XObject << /Im0 5 0 R >> >> /Length {} >> stream\n{image_content}\nendstream endobj\n",
+                image_content.len()
+            ),
+        ),
+    ];
+    for stencil in [false, true] {
+        for (content, resources, objects) in &contexts {
+            let base = if stencil {
+                let raw = stencil_scan_fixture(256, 256, "", 0, 1.0);
+                let old = format!("/GS gs 0 0 1 rg {image_content}");
+                Arc::new(
+                    String::from_utf8(raw.as_ref().clone())
+                        .unwrap()
+                        .replace(
+                            &format!("/Length {} >> stream\n{old}\nendstream", old.len()),
+                            &format!("/Length {} >> stream\n{image_content}\nendstream", image_content.len()),
+                        )
+                        .into_bytes(),
+                )
+            } else {
+                scan_minification_fixture(256, false, "", 0)
+            };
+            let pdf = String::from_utf8(base.as_ref().clone())
+                .unwrap()
+                .replace(
+                    &format!("/Length {} >> stream\n{image_content}\nendstream", image_content.len()),
+                    &format!("/Length {} >> stream\n{content}\nendstream", content.len()),
+                )
+                .replace("/Resources <<", &format!("/Resources << {resources}"))
+                .replace("trailer <<", &format!("{objects}trailer <<"));
+            let bytes = Arc::new(pdf.into_bytes());
+            let native = scan_shot(bytes.clone(), RenderConfig::default(), 2.0, 0);
+            assert!(native.rgba.as_chunks::<4>().0.iter().any(|px| px[0] < 64), "fixture must paint its stroke: {resources}");
+            let original = scan_shot(bytes.clone(), RenderConfig::default(), 1.0, 0);
+            let screen = scan_shot(bytes, RenderConfig::default().on_screen(), 1.0, 0);
+            assert_eq!(screen.rgba, original.rgba, "stencil={stencil}, context={resources}");
+        }
+    }
+}

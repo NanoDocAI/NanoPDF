@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use egui::{Align, Color32, CornerRadius, Layout, Rect, Stroke, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Stroke, pos2, vec2};
 use nanopdf_engine::{Backdrop, Background, DocId, Edit, FontFamily, HeaderFooter, MarkKind, Watermark};
 
 use crate::theme::{self, Tokens};
@@ -752,7 +752,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens, kind: Ma
     }
     ui.add_space(10.0);
     let (mut apply, mut cancel) = (false, false);
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    widgets::dialog_button_row(ui, |ui| {
         let ready = undrawable.is_none()
             && match kind {
                 MarkKind::HeaderFooter => d.hf.text.iter().any(|x| !x.trim().is_empty()),
@@ -779,7 +779,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens, kind: Ma
         let dialog = rfd::AsyncFileDialog::new()
             .add_filter(tl!("PDF or image"), &["pdf", "png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"]);
         let epoch = app.dialog_epoch();
-        app.ask_one(crate::pickers::Ask::File(dialog), None, move |app, p| {
+        app.ask_one_or_focus(crate::pickers::Ask::File(dialog), None, move |app, p| {
             // Only into the dialog that asked: not one closed meanwhile, or opened again since.
             if app.dialog_epoch() != epoch {
                 return;

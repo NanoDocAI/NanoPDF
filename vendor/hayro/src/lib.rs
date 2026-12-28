@@ -157,6 +157,9 @@ pub struct RenderSettings {
     /// PdfCraft patch: when set, solid text and line-art paint colours are remapped while
     /// rendering; `None` renders exactly as without the patch.
     pub color_replacement: Option<ColorReplacement>,
+    /// NanoPDF patch: filter large opaque images and solid-painted scan stencils with no
+    /// explicit interpolation hint when shrinking for display. Off by default.
+    pub smooth_image_minification: bool,
 }
 
 impl Default for RenderSettings {
@@ -170,6 +173,7 @@ impl Default for RenderSettings {
             x_offset: 0.0,
             y_offset: 0.0,
             color_replacement: None,
+            smooth_image_minification: false,
         }
     }
 }
@@ -252,6 +256,7 @@ pub fn render_into<'a>(
         cache,
         render_settings.color_replacement,
         interpreter_settings.preview,
+        render_settings.smooth_image_minification,
     );
 
     // PdfCraft patch (18): the page renders as one transparency group (the page group). Its

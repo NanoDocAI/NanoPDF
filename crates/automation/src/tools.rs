@@ -171,6 +171,7 @@ pub fn tools() -> Vec<ToolDef> {
             .ro()
             .with(schema(json!({ "doc": doc(), "page": { "type": "integer", "minimum": 1 }, "dpi": { "type": "number", "minimum": 1, "maximum": 600 },
                 "nanodoc_upright": { "type": "boolean", "description": "Apply NanoDoc's per-page reading orientation; does not upload or modify the PDF. Selection/layout tool coordinates remain in original displayed PDF points." },
+                "smooth_images": { "type": "boolean", "description": "Use the viewer's antialiased minification for large opaque images and solid-painted scan stencils without explicit interpolation hints. Default false preserves output sampling. Does not enable system fonts or modify the PDF. Cannot be combined with hide_text_block or hide_added_text." },
                 "hide_text_block": { "type": "integer", "minimum": 1, "description": "Render an inline editor background without this paragraph (number from text_paragraphs, resolved as text_edit does: refused once an edit merged that paragraph into a neighbour). Does not modify the document." },
                 "hide_added_text": { "type": "integer", "minimum": 1, "description": "Render a retyping background without this added text item (added index from object_list). Mutually exclusive with hide_text_block. Does not modify the document." }
             }), &["doc", "page"])),
@@ -196,7 +197,7 @@ pub fn tools() -> Vec<ToolDef> {
             .with(schema(json!({"accept_network":{"type":"boolean","const":true}}), &["accept_network"])),
         t("nanodoc_parse", "Prepare NanoDoc element blocks", "Reuse the block cache or task, otherwise upload the saved PDF snapshot to /web/parse with only the file field. Prepare complete paragraph/table blocks and reading correction. Requires accept_upload:true and an enabled account or host OAuth access token. Refuses unsaved, encrypted and dynamic XFA documents. Native text selection is always independent. Does not modify the PDF.")
             .with(schema(json!({"doc":doc(),"accept_upload":{"type":"boolean","const":true},"force":{"type":"boolean","description":"Bypass cached results and task receipts and create a new remote task. Default false."}}), &["doc","accept_upload"])),
-        t("nanodoc_cache", "Manage NanoDoc parse cache", "Local cache status, clear, or configure. With --root the default directory is .nanodoc-cache inside the root; otherwise the default is memory-only. configure requires path with both read and write access under all confinement roots. clear removes completed result payloads but retains task receipts and busy requests so reopening resumes the old task without uploading. Does not delete remote tasks or send network requests. force:true on nanodoc_parse explicitly creates a new task.")
+        t("nanodoc_cache", "Manage NanoDoc parse cache", "Local cache status, clear, or configure. With --root the default directory is .nanodoc-cache inside the root; otherwise the default is memory-only. configure requires path with both read and write access under all confinement roots. clear removes cached result payloads and task receipts while retaining busy requests, so reopening creates a new task instead of resuming the old one. Does not delete remote tasks or send network requests. force:true on nanodoc_parse explicitly creates a new task.")
             .with(schema(json!({"action":{"type":"string","enum":["status","clear","configure"]},"path":path("Cache directory; action configure only")}), &["action"])),
         t("nanodoc_select", "Copy native selected text", "Copies only native PDF text, regardless of NanoDoc enhancement. Use a displayed-point rect, 1-based inclusive glyph from/to, or neither for the page. all_pages selects the document; from_page/from/to_page/to selects a cross-page range. Multi-page copies use native running-matter filtering. Returns readable text, HTML, RTF and TSV with independent format diagnostics. Respects copy permission; no network or PDF changes. For full NanoDoc blocks use nanodoc_copy_element.")
             .ro().with(schema(json!({"doc":doc(),"page":{"type":"integer","minimum":1},"rect":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},"from":{"type":"integer","minimum":1},"to":{"type":"integer","minimum":1},"from_page":{"type":"integer","minimum":1},"to_page":{"type":"integer","minimum":1},"all_pages":{"type":"boolean","description":"Copy all pages in order; mutually exclusive with page, rect, from/to and from_page/to_page."}}), &["doc"])),
@@ -1247,16 +1248,35 @@ pub fn tools() -> Vec<ToolDef> {
                 }),
                 &["paths", "folder"],
             )),
-        t("doc_compare", "Compare files", "Compare the text of two open documents: other is the older version, doc the newer. Returns counts and each change (replaced, inserted, deleted) with the old and new text, pages (1-based) and rectangles (points, origin bottom-left).")
+        t("doc_compare", "Compare files", "Compare two open documents: other is the older version, doc the newer. mode defaults to local (offline word/visual diff); mode nanodoc uses the configured NanoDoc cloud gateway (requires accept_upload: true). Returns counts and each change with old/new text, 1-based pages and rectangles (points, origin bottom-left).")
             .ro()
             .cmd("doc.compare")
-            .with(schema(json!({ "doc": doc(), "other": { "type": "integer", "description": "The older document (from doc_open)." }, "limit": { "type": "integer", "minimum": 1, "description": "List at most this many changes (default 500)." }, "visual": { "type": "boolean", "description": "Also compare how pages look (page n with page n): regions that differ visually." } }), &["doc", "other"])),
+            .with(schema(json!({
+                "doc": doc(),
+                "other": { "type": "integer", "description": "The older document (from doc_open)." },
+                "limit": { "type": "integer", "minimum": 1, "description": "List at most this many changes (default 500)." },
+                "visual": { "type": "boolean", "description": "Also compare how pages look in local mode (page n with page n): regions that differ visually." },
+                "mode": { "type": "string", "enum": ["local", "nanodoc"], "description": "Comparison engine: local (default) or nanodoc." },
+                "accept_upload": { "type": "boolean", "description": "Required true when mode is nanodoc to send both saved PDFs to NanoDoc." },
+                "force": { "type": "boolean", "description": "When mode is nanodoc, bypass cache and submit a new task." }
+            }), &["doc", "other"])),
         t("doc_compare_report", "Compare report", "Write the compare summary report (a PDF listing every change) to path.")
             .cmd("doc.compare")
-            .with(schema(json!({ "doc": doc(), "other": { "type": "integer" }, "path": { "type": "string" } }), &["doc", "other", "path"])),
-        t("doc_compare_mark", "Mark differences as comments", "Add the differences from other (older) to doc (newer) as comments in doc: highlights over replaced (blue) and inserted (green) text, notes where text was deleted (red), authored Compare. Undoable.")
+            .with(schema(json!({
+                "doc": doc(),
+                "other": { "type": "integer" },
+                "path": { "type": "string" },
+                "mode": { "type": "string", "enum": ["local", "nanodoc"] },
+                "accept_upload": { "type": "boolean" }
+            }), &["doc", "other", "path"])),
+        t("doc_compare_mark", "Mark differences as comments", "Add the differences from other (older) to doc (newer) as comments in doc, authored Compare. Undoable.")
             .cmd("doc.compare")
-            .with(schema(json!({ "doc": doc(), "other": { "type": "integer" } }), &["doc", "other"])),
+            .with(schema(json!({
+                "doc": doc(),
+                "other": { "type": "integer" },
+                "mode": { "type": "string", "enum": ["local", "nanodoc"] },
+                "accept_upload": { "type": "boolean" }
+            }), &["doc", "other"])),
         t("form_detect_fields", "Detect form fields", "Prepare a form ▸ automatic field detection: find the blanks a printed form asks to be filled (underscore runs, lines, empty boxes, rows of comb boxes, small squares for check boxes; on scanned pages read from the pixels) and name each field from its label. With add (default true) the fields are created as one undoable step; otherwise they are only proposed. Returns page (1-based), kind, name and rect (points, origin bottom-left); a row of comb boxes is one text field with comb set to its number of cells, created with the comb flag and that character limit.")
             .cmd("form.detect")
             .with(schema(json!({ "doc": doc(), "pages": pages("to look at (default: all)"), "add": { "type": "boolean" } }), &["doc"])),

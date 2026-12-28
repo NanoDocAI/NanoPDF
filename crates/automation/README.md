@@ -208,6 +208,16 @@ For inline editor previews, `page_render` accepts `hide_text_block` (a 1-based i
 `text_paragraphs`). It renders the page without that paragraph’s source glyphs and leaves the
 working document unchanged.
 
+`page_render {doc, page, dpi?, smooth_images: true}` opts into the viewer's scan
+minification policy without enabling installed fonts: opaque images at least 256 pixels
+on each side, without `/Interpolate` (or inline `/I`), are filtered when shrinking along
+one or both axes and enlarging neither. Solid-painted standalone 1-bit scan stencils
+(including text strips) qualify when their longest side is at least 256 pixels.
+Explicit hints, attached masks, pattern-painted stencils, small images, patterns,
+annotations and Type 3 glyphs keep their original sampling. This does not edit the PDF
+or change subsequent default renders. Omit the argument (or use false) for output
+sampling. It cannot be combined with `hide_text_block` or `hide_added_text`.
+
 `page_render.hide_added_text` does the same for an added text item's 1-based index from
 `content_list` or `object_list`. It removes only that item in a read-only preview and is
 mutually exclusive with `hide_text_block`.

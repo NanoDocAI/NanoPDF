@@ -79,6 +79,9 @@ impl NanoPdfApp {
             // A file opened since the check began is there, whatever the worker found earlier.
             let opened = &self.recent_check.opened;
             self.recent.retain(|r| !gone.contains(&r.path) || opened.contains(&r.path));
+            self.recent_compares.retain(|c| {
+                (!gone.contains(&c.old_path) || opened.contains(&c.old_path)) && (!gone.contains(&c.new_path) || opened.contains(&c.new_path))
+            });
         }
         // The worker has finished (or panicked) and everything it found is taken.
         if finished {

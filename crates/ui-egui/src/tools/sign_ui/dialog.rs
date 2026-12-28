@@ -235,7 +235,7 @@ fn configure(ui: &mut egui::Ui, app: &mut NanoPdfApp, t: &Tokens) -> bool {
     if browse {
         let dialog = rfd::AsyncFileDialog::new().add_filter(tl!("Digital ID"), &["p12", "pfx"]);
         let epoch = app.dialog_epoch();
-        app.ask_one(crate::pickers::Ask::File(dialog), None, move |app, p| {
+        app.ask_one_or_focus(crate::pickers::Ask::File(dialog), None, move |app, p| {
             // Not one closed meanwhile, or opened again since.
             if app.dialog_epoch() == epoch
                 && let Some(d) = app.sign_draft.as_mut()

@@ -15,7 +15,7 @@ mod frame;
 mod input;
 mod keys;
 mod links;
-mod nanodoc;
+pub(crate) mod nanodoc;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod nanodoc_account;
 mod prefs;
@@ -77,7 +77,6 @@ impl NanoPdfApp {
             nanodoc_account_ui: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_website_lookup: None,
-            nanodoc_overlay: false,
             views: Vec::new(),
             closed_tabs: Vec::new(),
             active: None,
@@ -133,6 +132,9 @@ impl NanoPdfApp {
             all_tools_query: String::new(),
             all_tools_tab: (None, false),
             recent: Vec::new(),
+            recent_compares: Vec::new(),
+            recent_timestamps: std::collections::HashMap::new(),
+            recent_clock: 0,
             recent_limit: crate::RECENT_FILES_DEFAULT,
             reopen_last_session: false,
             restore_last_view: true,
@@ -141,6 +143,7 @@ impl NanoPdfApp {
             quit_session: None,
             reload_changed_files: true,
             show_secured_notice: true,
+            nanodoc_auto_enable: true,
             always_default_view: false,
             #[cfg(not(target_arch = "wasm32"))]
             watch: Default::default(),
@@ -151,11 +154,19 @@ impl NanoPdfApp {
             #[cfg(not(target_arch = "wasm32"))]
             pending_nanodoc: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            nanodoc_reparse_needed: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            nanodoc_diff_cache: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache_sources: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             nanodoc_cache_action: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            orphaned_compare_jobs: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_compare_open: None,
             #[cfg(not(target_arch = "wasm32"))]
             next_open_token: 0,
             #[cfg(not(target_arch = "wasm32"))]
@@ -169,6 +180,7 @@ impl NanoPdfApp {
             pinned_tools: Vec::new(),
             pin_tool_search: String::new(),
             toast: None,
+            toast_doc: None,
             toast_script: None,
             script_messages: std::collections::VecDeque::new(),
             script_messages_dropped: 0,
@@ -223,7 +235,9 @@ impl NanoPdfApp {
             action_files_override: None,
             pdfa: Default::default(),
             compare_old: None,
-            compare: None,
+            compare_draft: Default::default(),
+            compare_sessions: Vec::new(),
+            compare_panel_tab: None,
             js_console: Default::default(),
             doc_js: Default::default(),
             a11y: a11y_ui::A11yState::default(),
@@ -364,7 +378,27 @@ impl NanoPdfApp {
         // A left-out count it replaces is said again once the toast is free.
         self.script_messages_dropped = self.script_messages_dropped.saturating_add(std::mem::take(&mut self.toast_dropped));
         self.toast = Some((msg.into(), 0.0));
+        self.toast_doc = None;
         self.toast_script = None;
+    }
+
+    /// Show a document-scoped toast only while `id` is the active tab, and clear it on tab switch.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn notify_for_doc(&mut self, id: DocId, msg: impl Into<String>) {
+        if self.active_ids().is_some_and(|(_, active)| active == id) {
+            self.notify(msg);
+            self.toast_doc = Some(id);
+        }
+    }
+
+    /// Drop any active document-scoped toast once another tab or Home becomes active.
+    pub(crate) fn clear_stale_doc_toast(&mut self) {
+        if let Some(doc) = self.toast_doc
+            && self.active_ids().map(|(_, active)| active) != Some(doc)
+        {
+            self.toast = None;
+            self.toast_doc = None;
+        }
     }
 
     /// Notify with a static message in the UI language.
@@ -386,6 +420,7 @@ impl NanoPdfApp {
     /// `true` while any open document still waits for page renders (used by headless capture).
     pub fn render_pending(&self) -> bool {
         self.views.iter().any(|v| v.render_pending())
+            || self.compare_sessions.iter().filter_map(|s| s.companion.as_ref()).any(|c| c.view.render_pending())
     }
 
     /// Check whether a tool group is pinned to Home.
@@ -479,7 +514,9 @@ impl eframe::App for NanoPdfApp {
             self.poll_nanodoc_login(ctx);
             self.poll_nanodoc_website();
             self.poll_pending_nanodoc(ctx);
+            self.poll_pending_compare(ctx);
         }
+        self.sync_compare_right_panel();
         self.check_restored_recent();
         // Chinese wants its own faces before the Japanese ones (one baseline per line).
         let cjk = theme::CjkPreference::for_language(lang.code());
@@ -621,6 +658,14 @@ impl eframe::App for NanoPdfApp {
                 view.auto_scroll.cancel();
             }
         }
+        for session in &mut self.compare_sessions {
+            if let Some(comp) = session.companion.as_mut() {
+                comp.view.objects.set_input_blocked(true);
+                if blocked {
+                    comp.view.auto_scroll.cancel();
+                }
+            }
+        }
         // A field that refused its value this frame keeps the shortcut from saving or printing
         // behind the user's back; so does a save prompt opened since.
         if self.process_pending_edits() && self.close_request.is_none() {
@@ -641,6 +686,7 @@ impl eframe::App for NanoPdfApp {
         self.process_picked();
         // Last, after everything that can open or answer the "save changes?" question.
         self.attend_save_prompt(ctx);
+        self.clear_stale_doc_toast();
         self.sync_native_menu(ctx);
         self.sync_titles(ctx);
     }
@@ -662,6 +708,11 @@ impl eframe::App for NanoPdfApp {
         for view in &mut self.views {
             view.begin_render_frame();
         }
+        for session in &mut self.compare_sessions {
+            if let Some(comp) = session.companion.as_mut() {
+                comp.view.begin_render_frame();
+            }
+        }
         self.sync_titles(&ctx);
         // The accessible window takes the same name, so a screen reader (AT-SPI on Linux, UIA on
         // Windows) can tell it apart (#4614). egui builds the root node afresh every pass.
@@ -671,9 +722,12 @@ impl eframe::App for NanoPdfApp {
             // or ⌘L to leave).
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
                 if let Some(i) = self.active {
-                    match compare_ui::side_by_side(self, i) {
-                        Some((old, new)) => compare_ui::compare_area(self, old, new, ui),
-                        None => canvas::document_area(self, i, ui),
+                    match compare_ui::compare_workspace(self, i) {
+                        Some(ws) => compare_ui::compare_area(self, ws, ui),
+                        None => {
+                            compare_ui::status_banner(self, i, ui);
+                            canvas::document_area(self, i, ui);
+                        }
                     }
                 }
             });
@@ -707,9 +761,12 @@ impl eframe::App for NanoPdfApp {
                 match self.active {
                     None if self.combine_showing() => combine_ui::page(self, ui),
                     None => home::show(self, ui),
-                    Some(index) => match compare_ui::side_by_side(self, index) {
-                        Some((old, new)) => compare_ui::compare_area(self, old, new, ui),
-                        None => canvas::document_area(self, index, ui),
+                    Some(index) => match compare_ui::compare_workspace(self, index) {
+                        Some(ws) => compare_ui::compare_area(self, ws, ui),
+                        None => {
+                            compare_ui::status_banner(self, index, ui);
+                            canvas::document_area(self, index, ui);
+                        }
                     },
                 }
             }

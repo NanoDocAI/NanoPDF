@@ -133,6 +133,7 @@ impl NanoPdfApp {
             return true;
         };
         self.toast = Some((m.text.clone(), 0.0));
+        self.toast_doc = None;
         self.toast_script = Some(m);
         true
     }

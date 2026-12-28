@@ -79,7 +79,7 @@ impl Host for crate::NanoPdfApp {
         #[cfg(target_arch = "wasm32")]
         let account_signed_in = false;
         json!({
-            "nanodoc_account": {"signed_in":account_signed_in,"enabled":self.nanodoc_settings.is_enabled(),"login_open":self.nanodoc_login_open()},
+            "nanodoc_account": {"signed_in":account_signed_in,"enabled":self.nanodoc_settings.is_enabled(),"auto_enable":self.nanodoc_auto_enable,"login_open":self.nanodoc_login_open()},
             "side_panels": crate::side_panels::state(self),
             "documents": docs,
             "pending_opens": pending_opens,
@@ -91,7 +91,8 @@ impl Host for crate::NanoPdfApp {
                 "layout": format!("{:?}", v.layout),
                 "continuous": v.continuous(),
                 "page_gaps": v.show_page_gaps,
-                "nanodoc_overlay": self.nanodoc_overlay,
+                "nanodoc_enabled": self.nanodoc_enabled_for(v.id),
+                "nanodoc_overlay": v.nanodoc_overlay,
                 "nanodoc_parse_failed": self.nanodoc_parse_failed(v.id),
                 "nanodoc_geometry": self.nanodoc_document(v.id).map(|layer| json!({
                     "layout_count": layer.layout_regions(v.current).len(),

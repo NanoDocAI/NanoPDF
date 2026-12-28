@@ -552,7 +552,7 @@ impl NanoPdfApp {
             None => {
                 let stem = name.trim_end_matches(".pdf").trim_end_matches(".PDF");
                 let dialog = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{stem} (print).pdf"));
-                self.ask_one(crate::pickers::Ask::Save(dialog), None, move |app, path| {
+                self.ask_one_or_focus(crate::pickers::Ask::Save(dialog), None, move |app, path| {
                     write(app, path);
                 })
             }

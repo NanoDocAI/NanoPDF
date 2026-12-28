@@ -226,16 +226,25 @@ fn hash(s: &str) -> u64 {
 /// Merge word boxes on the same page and line into one rectangle per line.
 fn rects(words: &[&Word]) -> Vec<[f64; 4]> {
     let mut out: Vec<[f64; 4]> = Vec::new();
+    let mut last_page: Option<usize> = None;
     for w in words {
         let r = w.rect;
         match out.last_mut() {
-            Some(l) if (l[1] - r[1]).abs() < (r[3] - r[1]).max(1.0) * 0.5 && r[0] - l[2] < (r[3] - r[1]).max(4.0) * 2.0 && r[0] >= l[0] - 1.0 => {
+            Some(l)
+                if last_page == Some(w.page)
+                    && (l[1] - r[1]).abs() < (r[3] - r[1]).max(1.0) * 0.5
+                    && r[0] - l[2] < (r[3] - r[1]).max(4.0) * 2.0
+                    && r[0] >= l[0] - 1.0 =>
+            {
                 l[0] = l[0].min(r[0]);
                 l[1] = l[1].min(r[1]);
                 l[2] = l[2].max(r[2]);
                 l[3] = l[3].max(r[3]);
             }
-            _ => out.push(r),
+            _ => {
+                out.push(r);
+                last_page = Some(w.page);
+            }
         }
     }
     out
@@ -281,15 +290,22 @@ pub fn compare(old: &[Word], new: &[Word]) -> Comparison {
             }
             k += 1;
         }
-        let kind = match (del.is_empty(), ins.is_empty()) {
-            (false, false) => Kind::Replaced,
-            (false, true) => Kind::Deleted,
-            _ => Kind::Inserted,
-        };
         // Where a one-sided change sits in the other document: next to the neighbouring word.
-        let old_near = old.get(i).or_else(|| old.last());
-        let new_near = new.get(j).or_else(|| new.last());
-        changes.push(Change { kind, old: side(&del, old_near), new: side(&ins, new_near) });
+        let old_near = old.get(i).or_else(|| del.last().copied()).or_else(|| old.last());
+        let new_near = new.get(j).or_else(|| ins.last().copied()).or_else(|| new.last());
+        // Split contiguous runs at page boundaries so every `Side` keeps its own page and rects.
+        let del_pages: Vec<&[&Word]> = del.chunk_by(|a, b| a.page == b.page).collect();
+        let ins_pages: Vec<&[&Word]> = ins.chunk_by(|a, b| a.page == b.page).collect();
+        for idx in 0..del_pages.len().max(ins_pages.len()) {
+            let d = del_pages.get(idx).copied().unwrap_or(&[]);
+            let n = ins_pages.get(idx).copied().unwrap_or(&[]);
+            let kind = match (d.is_empty(), n.is_empty()) {
+                (false, false) => Kind::Replaced,
+                (false, true) => Kind::Deleted,
+                _ => Kind::Inserted,
+            };
+            changes.push(Change { kind, old: side(d, old_near), new: side(n, new_near) });
+        }
     }
     Comparison { changes, old_words: old.len(), new_words: new.len() }
 }
@@ -394,6 +410,30 @@ mod tests {
         let c = compare(&old, &new);
         assert_eq!(c.changes.len(), 1);
         assert_eq!(c.changes[0].kind, Kind::Replaced);
+    }
+
+    #[test]
+    fn contiguous_replacements_across_pages_keep_their_pages() {
+        let mut old = words("alpha beta", 0);
+        old.extend(words("gamma delta", 1));
+        let mut new = words("first second", 0);
+        new.extend(words("third fourth", 1));
+        let c = compare(&old, &new);
+        assert_eq!(c.changes.len(), 2);
+        assert_eq!((c.changes[0].kind, c.changes[0].old.page, c.changes[0].new.page), (Kind::Replaced, 0, 0));
+        assert_eq!((c.changes[1].kind, c.changes[1].old.page, c.changes[1].new.page), (Kind::Replaced, 1, 1));
+        assert_eq!(c.changes[0].new.text, "first second");
+        assert_eq!(c.changes[1].new.text, "third fourth");
+        assert_eq!(c.changes[0].new.rects.len(), 1);
+        assert_eq!(c.changes[1].new.rects.len(), 1);
+
+        // Asymmetric page count: two old pages replaced by one new page splits cleanly.
+        let one_new = words("first second", 0);
+        let asym = compare(&old, &one_new);
+        assert_eq!(asym.changes.len(), 2);
+        assert_eq!((asym.changes[0].kind, asym.changes[0].old.page, asym.changes[0].new.page), (Kind::Replaced, 0, 0));
+        assert_eq!((asym.changes[1].kind, asym.changes[1].old.page), (Kind::Deleted, 1));
+        assert!(asym.changes[1].new.near.is_some());
     }
 }
 

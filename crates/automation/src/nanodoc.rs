@@ -32,6 +32,16 @@ impl Automation {
         Ok(self.nanodoc_cache.clone())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn checked_nanodoc_diff_cache(&self) -> Result<nanopdf_engine::nanodoc::DiffCache> {
+        if let Some(directory) = self.nanodoc_diff_cache.directory() {
+            let path = directory.to_str().ok_or_else(|| failed("NanoDoc diff cache path is not UTF-8"))?;
+            self.resolve_for(path, super::file_access::Access::Read, true)?;
+            self.resolve(path, true)?;
+        }
+        Ok(self.nanodoc_diff_cache.clone())
+    }
+
     pub(crate) fn nanodoc_cache_tool(&mut self, a: &Args) -> Result<Value> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -40,6 +50,7 @@ impl Automation {
                     let path = a.str("path")?;
                     let directory = self.resolve(path, true)?;
                     self.resolve_for(path, super::file_access::Access::Read, true)?;
+                    self.nanodoc_diff_cache = nanopdf_engine::nanodoc::DiffCache::persistent(directory.join("diff"));
                     self.nanodoc_cache = nanopdf_engine::nanodoc::NanoDocCache::persistent(directory);
                 }
                 "status" | "clear" => {
@@ -50,7 +61,9 @@ impl Automation {
                 _ => return Err(ToolError::InvalidArgs("action must be status, clear or configure".into())),
             }
             let cache = self.checked_nanodoc_cache()?;
-            let busy = if a.str("action")? == "clear" { cache.clear().map_err(failed)? } else { 0 };
+            let diff_cache = self.checked_nanodoc_diff_cache()?;
+            let busy =
+                if a.str("action")? == "clear" { cache.clear().map_err(failed)?.saturating_add(diff_cache.clear().map_err(failed)?) } else { 0 };
             let mut status = cache.status().map_err(failed)?;
             status["busy_tasks_retained"] = json!(busy);
             Ok(status)
@@ -74,6 +87,7 @@ impl Automation {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.nanodoc_account = None;
+            self.nanodoc_comparisons.clear();
         }
         self.nanodoc_layers.clear();
         self

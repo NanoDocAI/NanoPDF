@@ -29,6 +29,11 @@ pub struct StencilImage<'a, 'b> {
 }
 
 impl<'a, 'b> StencilImage<'a, 'b> {
+    /// Return the underlying stream, including explicit interpolation hints.
+    pub fn stream(&self) -> &Stream<'_> {
+        self.image_xobject.stream()
+    }
+
     /// Perform some operation with the stencil data of the image.
     ///
     /// The second argument allows you to give the image decoder a hint for

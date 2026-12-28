@@ -317,7 +317,7 @@ impl crate::NanoPdfApp {
         if self.quick_tool == crate::QuickTool::Select {
             return;
         }
-        for view in &mut self.views {
+        for view in self.views.iter_mut().chain(self.compare_sessions.iter_mut().filter_map(|s| s.companion.as_mut()).map(|c| &mut c.view)) {
             if view.document_selection.is_some() {
                 view.clear_selection();
                 self.document_copy = None;

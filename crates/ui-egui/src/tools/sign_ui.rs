@@ -507,7 +507,7 @@ impl NanoPdfApp {
                 // the pick is dropped (with a notice) if it is edited or switched away from
                 // meanwhile. Once the picker shows, the dialog closes; an error from here on
                 // arrives as a notice. If no picker could show, the dialog stays open.
-                let asked = self.ask_one(crate::pickers::Ask::Save(dialog), Some(doc_id), move |app, path| {
+                let asked = self.ask_one_or_focus(crate::pickers::Ask::Save(dialog), Some(doc_id), move |app, path| {
                     if let Err(e) = sign_and_save(app, path)
                         && !e.is_empty()
                     {
@@ -534,7 +534,7 @@ impl NanoPdfApp {
     pub(crate) fn pick_sign_graphic_image(&mut self) {
         let epoch = self.dialog_epoch();
         let dialog = rfd::AsyncFileDialog::new().add_filter(tl!("Image"), &["png", "jpg", "jpeg"]);
-        self.ask_one(crate::pickers::Ask::File(dialog), None, move |app, path| {
+        self.ask_one_or_focus(crate::pickers::Ask::File(dialog), None, move |app, path| {
             if app.dialog_epoch() != epoch || app.dialog != Some(crate::Dialog::Sign) {
                 return;
             }
@@ -604,6 +604,7 @@ impl NanoPdfApp {
                 self.session.set_reading_colors(new, self.reading_colors);
                 let Some(doc) = self.session.get(new) else { return };
                 let mut view = DocView::new(new, &doc.info, self.view_defaults);
+                view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
                 if self.full_screen {
                     view.enter_presentation();
                 }
@@ -656,6 +657,7 @@ impl NanoPdfApp {
                 self.session.set_reading_colors(new, self.reading_colors);
                 let Some(doc) = self.session.get(new) else { return };
                 let mut view = DocView::new(new, &doc.info, self.view_defaults);
+                view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
                 if self.full_screen {
                     view.enter_presentation();
                 }

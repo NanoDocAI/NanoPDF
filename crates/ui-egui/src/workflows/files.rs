@@ -883,6 +883,7 @@ impl NanoPdfApp {
                 self.session.set_reading_colors(id, self.reading_colors);
                 let Some(doc) = self.session.get(id) else { return };
                 let mut view = crate::DocView::new(id, &doc.info, self.view_defaults);
+                view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
                 if self.full_screen {
                     view.enter_presentation();
                 }
@@ -933,7 +934,7 @@ impl NanoPdfApp {
                         .add_filter(tl!("Comment and form data").to_string(), &extensions)
                         .set_title(tl!("Import data").to_string());
                     let target = self.active_ids().map(|(_, id)| id);
-                    self.ask_one(crate::pickers::Ask::File(dialog), target, import);
+                    self.ask_one_or_focus(crate::pickers::Ask::File(dialog), target, import);
                 }
             }
         }
@@ -974,7 +975,7 @@ impl NanoPdfApp {
                         .add_filter(ext.to_uppercase(), &[ext])
                         .set_file_name(format!("{stem}.{ext}"));
                     let dialog = crate::editing::in_document_folder(dialog, folder.as_deref());
-                    self.ask_one(crate::pickers::Ask::Save(dialog), None, write);
+                    self.ask_one_or_focus(crate::pickers::Ask::Save(dialog), None, write);
                 }
             }
         }
@@ -992,7 +993,7 @@ impl NanoPdfApp {
             let dialog = rfd::AsyncFileDialog::new()
                 .set_title(tl!("Select data files to merge").to_string())
                 .add_filter(tl!("Form data and PDF forms").to_string(), &["fdf", "xfdf", "pdf"]);
-            self.ask(crate::pickers::Ask::Files(dialog), None, |app, paths| {
+            self.ask_or_focus(crate::pickers::Ask::Files(dialog), None, |app, paths| {
                 let mut files = Vec::new();
                 for p in paths {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1097,7 +1098,7 @@ impl NanoPdfApp {
                             .add_filter(tl!("Text").to_string(), &["txt"])
                     };
                     let d = crate::editing::in_document_folder(d, folder.as_deref());
-                    self.ask_one(crate::pickers::Ask::Save(d), None, write);
+                    self.ask_one_or_focus(crate::pickers::Ask::Save(d), None, write);
                 }
             }
         }

@@ -275,7 +275,7 @@ fn two_dimensional_merge_has_one_html_anchor_and_matching_rtf_continuations() {
     .unwrap();
     assert_eq!(built.payload.plain_text, "中<&😀\t\tR1\n\t\tR2");
     let html = built.payload.html.unwrap();
-    assert!(html.contains("<td width=\"400\" style=\"width:300.00pt\" rowspan=\"2\" colspan=\"2\">中&lt;&amp;😀</td>"));
+    assert!(html.contains("<td width=\"400\" style=\"width:300.00pt;border:1px solid #000\" rowspan=\"2\" colspan=\"2\">中&lt;&amp;😀</td>"));
     assert_eq!(html.matches("<td ").count(), 3);
     assert_eq!(nanodoc_client::selection::table_rows(&html), vec![vec!["中<&😀", "", "R1"], vec!["", "", "R2"]]);
     let rtf = built.payload.rtf.unwrap();
@@ -285,4 +285,48 @@ fn two_dimensional_merge_has_one_html_anchor_and_matching_rtf_continuations() {
     assert_eq!(rtf.matches("\\clvmrg").count(), 2);
     assert_eq!(rtf.matches("\\cell ").count(), 6);
     assert!(rtf.contains("\\u-10179?\\u-8704?"));
+}
+
+#[test]
+fn table_html_and_rtf_emit_explicit_cell_borders_for_office_word() {
+    let table = ClipboardFragment::StructuredTable(ClipboardTable {
+        rows: vec![
+            vec!["序号".into(), "名称".into(), "备注".into()],
+            vec!["海上升压站".into(), String::new(), String::new()],
+            vec!["1".into(), "主变压器".into(), String::new()],
+        ],
+        spans: vec![ClipboardTableSpan { row: 1, column: 0, row_span: 1, column_span: 3 }],
+        column_widths: vec![1, 3, 2],
+        source: None,
+    });
+    let built = build(&[table]).unwrap();
+    let html = built.payload.html.as_deref().unwrap();
+    assert!(html.contains("border=\"1\""), "HTML table fallback border attribute: {html}");
+    assert!(html.contains("border-collapse:collapse;border:1px solid #000"), "HTML table collapsed border: {html}");
+    assert_eq!(html.matches(";border:1px solid #000\"").count(), 7, "every td carries an explicit cell border: {html}");
+    assert!(!html.contains("<col width=\"100\" style=\"width:75.00pt;border"), "<col> must not carry cell border: {html}");
+
+    let rtf = built.payload.rtf.as_deref().unwrap();
+    assert!(rtf.contains("{\\colortbl;\\red0\\green0\\blue0;}"), "RTF table needs explicit black color table: {rtf}");
+    for row_edge in ["\\trbrdrt", "\\trbrdrl", "\\trbrdrb", "\\trbrdrr", "\\trbrdrh", "\\trbrdrv"] {
+        assert_eq!(rtf.matches(row_edge).count(), 3, "missing row border {row_edge}: {rtf}");
+    }
+    for cell_edge in ["\\clbrdrt", "\\clbrdrl", "\\clbrdrb", "\\clbrdrr"] {
+        assert_eq!(rtf.matches(cell_edge).count(), 9, "missing cell border {cell_edge}: {rtf}");
+    }
+    assert_eq!(rtf.matches("\\brdrs\\brdrw10\\brdrcf1").count(), 3 * 6 + 9 * 4);
+
+    let plain_only = build(&[ClipboardFragment::Text("plain".into())]).unwrap();
+    assert!(!plain_only.payload.rtf.unwrap().contains("\\colortbl"));
+
+    #[cfg(target_os = "macos")]
+    {
+        let converted = platform_html(rtf);
+        assert!(converted.contains("#000000"), "platform RTF reader should decode black borders: {converted}");
+        assert!(converted.contains("colspan=\"3\""), "platform RTF reader should keep merged spans: {converted}");
+        assert_eq!(
+            nanodoc_client::selection::table_rows(&converted),
+            vec![vec!["序号", "名称", "备注"], vec!["海上升压站", "", ""], vec!["1", "主变压器", ""],]
+        );
+    }
 }

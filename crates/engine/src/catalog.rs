@@ -74,6 +74,15 @@ const PINK: [u8; 3] = [0xD6, 0x3B, 0x8F];
 
 pub static TOOL_GROUPS: &[ToolGroup] = &[
     ToolGroup {
+        id: "compare",
+        label: "NanoDoc Document Compare",
+        icon: "git-compare",
+        hue: PINK,
+        badge: None,
+        availability: Ready,
+        sections: &[ToolSection { title: "Compare", items: &[item("Select files to compare", "git-compare", "doc.compare", Ready)] }],
+    },
+    ToolGroup {
         id: "export",
         label: "Export a PDF",
         icon: "file-output",
@@ -438,15 +447,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         }],
     },
     ToolGroup {
-        id: "compare",
-        label: "Compare files",
-        icon: "git-compare",
-        hue: PINK,
-        badge: None,
-        availability: Ready,
-        sections: &[ToolSection { title: "Compare", items: &[item("Select files to compare", "git-compare", "doc.compare", Ready)] }],
-    },
-    ToolGroup {
         id: "actions",
         label: "Use guided actions",
         icon: "list-checks",
@@ -560,8 +560,8 @@ pub struct ToolCategory {
 }
 
 pub static TOOL_CATEGORIES: &[ToolCategory] = &[
+    ToolCategory { label: "Review & Compare", groups: &["compare", "comment", "stamp", "measure"] },
     ToolCategory { label: "Create & Edit", groups: &["create", "edit", "export", "combine", "organize", "scan", "compress"] },
-    ToolCategory { label: "Review & Compare", groups: &["comment", "stamp", "compare", "measure"] },
     ToolCategory { label: "Forms & Signatures", groups: &["fill_sign", "form", "certificate"] },
     ToolCategory { label: "Protect & Standardize", groups: &["protect", "redact", "accessibility", "standards", "print_production"] },
     ToolCategory { label: "Customize & Automate", groups: &["actions", "javascript", "search_index", "ai"] },
@@ -649,5 +649,12 @@ mod tests {
         {
             assert!(reachable.contains(id), "{id} is in no tool menu");
         }
+    }
+
+    #[test]
+    fn nanodoc_compare_is_first_in_all_tools() {
+        assert_eq!(TOOL_GROUPS[0].id, "compare");
+        assert_eq!(TOOL_GROUPS[0].label, "NanoDoc Document Compare");
+        assert_eq!(TOOL_CATEGORIES[0].groups[0], "compare");
     }
 }

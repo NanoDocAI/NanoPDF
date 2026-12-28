@@ -223,6 +223,10 @@ fn open(p: RightPanel) -> (Harness<'static, NanoPdfApp>, &'static str) {
             h.run_steps(2);
             h.get_by_label("Compare").click();
             h.run_steps(3);
+            h.state_mut().cancel_nanodoc_login();
+            crate::support::wait_until(&mut h, "local compare panel", |app| {
+                app.active_compare_session().is_some_and(|s| s.pending_local.is_none()) && app.active_compare().is_some()
+            });
             return (h, "compare");
         }
     };

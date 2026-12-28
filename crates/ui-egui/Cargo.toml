@@ -70,7 +70,7 @@ wl-clipboard-rs = "0.9.4"
 # Safe AppKit calls for drag coordinates and repairing an existing per-file NanoPDF binding.
 # The Objective-C wrappers and block support are already in the tree through arboard and rfd.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSScreen", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSWindow", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "block2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSBundle", "NSURL", "NSString", "NSError"] }
 block2 = "0.6"
 plist = "1.10"

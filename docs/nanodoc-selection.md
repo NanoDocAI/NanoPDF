@@ -1,6 +1,6 @@
 # Optional NanoDoc element copying
 
-> **Last updated:** 2026-11-30
+> **Last updated:** 2026-12-03
 
 For sign-in and daily use, see the [reading guide](nanodoc.md).
 
@@ -12,6 +12,9 @@ action bar for copy, comment, highlight, underline, strikeout and replace-text.
 Disabling enhancement hides its blocks/buttons without discarding native selection.
 Pending/failed/uncovered pages remain usable through native text. A scanned page
 without native text can still offer complete NanoDoc block copying after parsing.
+While enhancement is enabled, the native selected-picture outline and tint are hidden,
+including on pending/failed/uncovered pages. Image selection and copying remain available;
+disabling enhancement restores the highlight of a still-selected picture.
 
 With enhancement available, hovering a recognized element outlines and lightly
 shades every visible block belonging to its copy scope, including explicitly linked
@@ -38,8 +41,10 @@ account scope and gateway. Login and refresh-token persistence are separate.
 Block results use bounded memory/disk storage, keyed worker locks and OS
 file locks. Concurrent tabs/processes share one request. Renamed/reopened identical
 snapshots reuse results; account/gateway/content changes use separate entries.
-Clearing completed block results retains current block-task receipts, so the
-existing task can be downloaded again. Explicit reparse creates a new task.
+Budget eviction of completed block results retains current block-task receipts, so the
+existing task can be downloaded again. Clearing the cache removes both completed results
+and task receipts (retaining active tasks), so reopening creates a new task; explicit
+reparse also creates a new task.
 Missing/failed jobs and rejected results receive bounded recovery; transient errors
 retain resumable receipts. CLI `--root` confines all cache access.
 
@@ -112,6 +117,11 @@ complete-element fragments. Receiving-app compatibility remains platform-specifi
 Hover decoration needs no debug switch. **Show NanoDoc layout blocks** additionally
 draws block quads and reading-order/type labels. All-block diagnostics clip to the page, cap 20,000 visible blocks
 and 500 labels, and show a notice on truncation. `nanodoc_layout` paginates all blocks.
+Entering Edit a PDF, Edit text & images or Add text turns off this diagnostics switch
+with a notification. It stays off while editing. The Edit panel's Back and Close buttons
+end text editing, after which layout blocks can be enabled directly without choosing Select.
+Opening a paragraph without changing it preserves the PDF snapshot and its recognized blocks.
+Enhancement remains enabled and recognized blocks are retained until a document edit invalidates them.
 
 ## Result failure messages
 

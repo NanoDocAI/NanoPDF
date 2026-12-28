@@ -9,7 +9,7 @@
 //! tab, page, zoom and scroll; one with unsaved changes gets a notice instead. NanoPDF's own
 //! saves are recognised by the file's stamp after writing, so they never reload.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -288,6 +288,9 @@ pub struct FileWatch {
     epoch: HashMap<DocId, u64>,
     /// The notice bar's Reload was pressed for this document.
     pub reload_request: Option<DocId>,
+    /// Documents reloaded while the window was unfocused or on another tab: shown once active
+    /// and focused, so the 3.5 s toast never expires before the user returns.
+    pending_notices: HashSet<DocId>,
 }
 
 impl FileWatch {
@@ -367,6 +370,17 @@ impl NanoPdfApp {
         for c in found {
             self.file_changed(c);
         }
+        if !self.watch.pending_notices.is_empty() {
+            let views = &self.views;
+            self.watch.pending_notices.retain(|doc| views.iter().any(|v| v.id == *doc));
+            if self.toast.is_none()
+                && self.window_focused()
+                && let Some((_, id)) = self.active_ids()
+                && self.watch.pending_notices.remove(&id)
+            {
+                self.notify_reloaded(id);
+            }
+        }
     }
 
     /// Hand `list` to the watcher, starting it when needed. `false`: not delivered (no context
@@ -445,6 +459,19 @@ impl NanoPdfApp {
         }
     }
 
+    fn window_focused(&self) -> bool {
+        self.ctx.as_ref().is_some_and(|ctx| ctx.input(|i| i.focused))
+    }
+
+    fn notify_reloaded(&mut self, id: DocId) {
+        let name = self.session.get(id).map(|d| d.name.clone()).unwrap_or_default();
+        if self.nanodoc_account_ui.signed_in() && self.nanodoc_reparse_needed(id) {
+            self.notify_fmt("“{name}” changed on disk and was reloaded. Right-click NanoDoc to reparse.", &[("name", &name)]);
+        } else {
+            self.notify_fmt("“{name}” changed on disk and was reloaded.", &[("name", &name)]);
+        }
+    }
+
     /// Open `bytes` in place of tab `i`'s document, keeping the tab and the reader's place. A
     /// version that can't be opened leaves the document as it was, and says so.
     fn reload_view(&mut self, i: usize, bytes: Arc<Vec<u8>>) {
@@ -453,8 +480,17 @@ impl NanoPdfApp {
             Ok(()) => {
                 // Whatever was unsaved is gone, so there is nothing left to recover.
                 self.forget_recovery(id);
+                self.nanodoc_failures.remove(&id);
+                self.mark_nanodoc_reparse_needed(id);
                 if let (Some(view), Some(doc)) = (self.views.get_mut(i), self.session.get(id)) {
                     view.document_replaced(&doc.info);
+                }
+                let active_doc = self.active_ids().map(|(_, active)| active) == Some(id);
+                if self.window_focused() && active_doc {
+                    self.watch.pending_notices.remove(&id);
+                    self.notify_reloaded(id);
+                } else {
+                    self.watch.pending_notices.insert(id);
                 }
                 // What the form's scripts said while it opened, as on opening.
                 let out = self.session.take_js_output(id);

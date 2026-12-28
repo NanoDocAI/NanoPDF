@@ -52,14 +52,24 @@ impl NanoPdfApp {
             || ctx.input_mut(|input| input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::X)));
         let paste = ctx.input_mut(|input| input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::V)));
 
-        if copy
-            && !self.copy_selected_text(i, ctx)
-            && !self.views.get(i).is_some_and(|view| view.has_text_selection())
-            && let Some(sel) = self.views.get(i).and_then(|v| v.image_selection.clone())
-            && let Some(id) = self.views.get(i).map(|v| v.id)
-            && self.may_copy(id)
-        {
-            self.copy_page_image(sel.page, sel.index);
+        if copy {
+            let copied_tab = self.copy_selected_text(i, ctx);
+            if !copied_tab && !self.views.get(i).is_some_and(|view| view.has_text_selection()) {
+                if let Some(sel) = self.views.get(i).and_then(|v| v.image_selection.clone())
+                    && let Some(id) = self.views.get(i).map(|v| v.id)
+                    && self.may_copy(id)
+                {
+                    self.copy_page_image(sel.page, sel.index);
+                } else if let Some(comp_slot) = compare_ui::visible_companion_slot(self, i)
+                    && !self.copy_selected_text_slot(comp_slot, ctx)
+                    && let Some(comp_view) = self.view(comp_slot)
+                    && !comp_view.has_text_selection()
+                    && let Some(sel) = comp_view.image_selection.clone()
+                {
+                    let comp_id = comp_view.id;
+                    self.copy_page_image_for(comp_id, sel.page, sel.index);
+                }
+            }
         }
         if cut
             && let Some(sel) = self.views.get(i).and_then(|v| v.image_selection.clone())
@@ -109,8 +119,12 @@ impl NanoPdfApp {
 
     /// Permission is checked before extracting any selected glyphs or starting a worker.
     pub(crate) fn copy_selected_text(&mut self, i: usize, ctx: &egui::Context) -> bool {
+        self.copy_selected_text_slot(crate::canvas::ViewSlot::Tab(i), ctx)
+    }
+
+    pub(crate) fn copy_selected_text_slot(&mut self, slot: crate::canvas::ViewSlot, ctx: &egui::Context) -> bool {
         self.document_copy = None;
-        let Some(view) = self.views.get(i).filter(|view| view.has_text_selection()) else { return false };
+        let Some(view) = self.view(slot).filter(|view| view.has_text_selection()) else { return false };
         let (id, document_scope) = (view.id, view.all_text || view.document_selection.is_some());
         if view.selection_is_loading() {
             self.notify_tr("Text is still loading; copy again when it is ready");
@@ -120,8 +134,19 @@ impl NanoPdfApp {
             return false;
         }
         if document_scope {
-            let Some(view) = self.views.get_mut(i) else { return false };
             let Some(doc) = self.session.get(id) else { return false };
+            let view = match slot {
+                crate::canvas::ViewSlot::Tab(i) => match self.views.get_mut(i) {
+                    Some(v) => v,
+                    None => return false,
+                },
+                crate::canvas::ViewSlot::CompareCompanion(comp_id) => {
+                    match self.compare_sessions.iter_mut().filter_map(|s| s.companion.as_mut()).find(|c| c.doc_id == comp_id) {
+                        Some(c) => &mut c.view,
+                        None => return false,
+                    }
+                }
+            };
             view.refresh_running_selection(&doc.info);
             let job = DocumentCopyJob::of(view, doc);
             if job.needs_reading() {
@@ -133,7 +158,7 @@ impl NanoPdfApp {
             }
             return job.clipboard(&std::sync::atomic::AtomicBool::new(false)).is_some_and(|result| self.publish_copy_result(result, ctx));
         }
-        let fragments = match self.selected_clipboard_fragments(i) {
+        let fragments = match self.selected_clipboard_fragments_slot(slot) {
             Ok(Some(fragments)) => fragments,
             Ok(None) => return false,
             Err(error) => return self.publish_copy_result(Err(error), ctx),
@@ -143,8 +168,11 @@ impl NanoPdfApp {
 
     /// Called only after the copy gate. The selected glyphs, not a whole table's stored
     /// payload, supply every representation of a partial or mixed selection.
-    fn selected_clipboard_fragments(&self, i: usize) -> Result<Option<Vec<nanopdf_engine::clipboard::ClipboardFragment>>, String> {
-        let Some(view) = self.views.get(i) else { return Ok(None) };
+    fn selected_clipboard_fragments_slot(
+        &self,
+        slot: crate::canvas::ViewSlot,
+    ) -> Result<Option<Vec<nanopdf_engine::clipboard::ClipboardFragment>>, String> {
+        let Some(view) = self.view(slot) else { return Ok(None) };
         Ok(view.selected_text().map(|text| vec![nanopdf_engine::clipboard::ClipboardFragment::Text(text)]))
     }
 
@@ -198,12 +226,13 @@ impl NanoPdfApp {
             output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(_) | egui::OutputCommand::CopyImage(_)))
         });
         let current = self.session.get(copy.doc).is_some_and(|doc| std::sync::Arc::ptr_eq(&doc.bytes, &copy.bytes) && doc.allows_copying());
-        let selection_current = self.views.iter().any(|view| {
-            view.id == copy.doc
-                && !view.selection_is_loading()
-                && view.selection_identity() == copy.selection
-                && (view.document_selection.is_none() || self.quick_tool == QuickTool::Select)
-        });
+        let selection_current =
+            self.views.iter().chain(self.compare_sessions.iter().filter_map(|s| s.companion.as_ref()).map(|c| &c.view)).any(|view| {
+                view.id == copy.doc
+                    && !view.selection_is_loading()
+                    && view.selection_identity() == copy.selection
+                    && (view.document_selection.is_none() || self.quick_tool == QuickTool::Select)
+            });
         if copied || !current || !selection_current {
             self.document_copy = None;
             return;

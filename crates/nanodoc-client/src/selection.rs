@@ -4,7 +4,7 @@ mod expand;
 mod parse;
 mod table;
 pub use expand::{TableExpansionError, TableGrid};
-pub use parse::{MAX_SELECTION_BYTES, SelectionError};
+pub use parse::{MAX_SELECTION_BYTES, SelectionError, parse_page_rotations};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SelectionDocument {

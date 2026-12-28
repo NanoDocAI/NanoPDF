@@ -98,9 +98,9 @@ pub(crate) fn dialog(app: &mut NanoPdfApp, ctx: &egui::Context) {
             let mut close = false;
             crate::widgets::show_modal(ctx, "nanopdf-updates", |ui| {
                 ui.set_max_width(400.0);
-                ui.heading("NanoPDF updates");
-                ui.label("Updates are not configured for this NanoPDF build. It will not download or install upstream releases.");
-                ui.hyperlink_to("NanoDoc website", RELEASES_PAGE);
+                ui.heading(tl!("NanoPDF updates"));
+                ui.label(tl!("Updates are not configured for this NanoPDF build. It will not download or install upstream releases."));
+                ui.hyperlink_to(tl!("NanoDoc website"), RELEASES_PAGE);
                 close = ui.button(tl!("Close")).clicked();
             });
             if close {

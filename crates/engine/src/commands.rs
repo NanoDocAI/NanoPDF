@@ -289,7 +289,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("actions.wizard", "Action Wizard…", None, None, Nothing, "list-checks"),
     c("actions.distribution", "Prepare for distribution…", None, None, Nothing, "send"),
     c("actions.optimize_scans", "Optimize scanned documents…", None, None, Nothing, "scan-text"),
-    c("doc.compare", "Compare files…", None, None, Document, "git-compare"),
+    c("doc.compare", "Compare files…", None, None, Nothing, "git-compare"),
     c("form.detect", "Detect form fields", None, None, Modification, "scan"),
     c("form.merge_data", "Merge data files into spreadsheet…", None, None, Nothing, "file-spreadsheet"),
     c("form.flatten", "Flatten form fields", None, None, HasFields, "layers"),
@@ -400,6 +400,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("page.properties", "Page properties…", PAGES, None, Modification, "info"),
     c("help.shortcuts", "Keyboard shortcuts", HELP, None, Nothing, "circle-help"),
     c("help.website", "NanoDoc website", HELP, None, Nothing, "external-link"),
+    c("help.github", "GitHub", HELP, None, Nothing, "code-xml"),
     c("help.check_updates", "Check for updates…", HELP, None, Nothing, "cloud"),
     c("help.about", "About NanoPDF", HELP, None, Nothing, "info"),
 ];

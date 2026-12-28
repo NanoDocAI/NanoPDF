@@ -121,6 +121,7 @@ impl NanoPdfApp {
         self.session.set_reading_colors(id, self.reading_colors);
         let info = &self.session.get(id).ok_or("the new document could not be opened")?.info;
         let mut view = crate::DocView::new(id, info, self.view_defaults);
+        view.nanodoc_enabled = self.nanodoc_auto_enable && self.nanodoc_settings.is_enabled();
         if self.full_screen {
             view.enter_presentation();
         }
@@ -174,7 +175,7 @@ impl NanoPdfApp {
             let dialog = rfd::AsyncFileDialog::new()
                 .add_filter(tl!("Images"), &["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx"])
                 .set_title(tl!("Choose images"));
-            self.ask(crate::pickers::Ask::Files(dialog), None, |app, files| {
+            self.ask_or_focus(crate::pickers::Ask::Files(dialog), None, |app, files| {
                 let mut images = Vec::new();
                 for f in files {
                     match std::fs::read(&f) {
