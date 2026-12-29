@@ -183,3 +183,64 @@ fn diff_cache_fetches_and_persists_side_page_rotations() {
     assert_eq!(cached.left_rotations.get(&0), Some(&90.0));
     assert_eq!(cached.right_rotations.get(&0), Some(&270.0));
 }
+
+#[test]
+fn cancelling_during_diff_upload_aborts_http_request_and_skips_receipt() {
+    let dir = TempDir::new();
+    let cache = DiffCache::persistent(dir.0.join("diff"));
+    let left = Arc::new(b"%PDF-1.7\nleft-upload-cancel\n%%EOF".to_vec());
+    let right = Arc::new(b"%PDF-1.7\nright-upload-cancel\n%%EOF".to_vec());
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        let _ = started_tx.send(());
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => {
+                    let _ = closed_tx.send(());
+                    break;
+                }
+                Ok(_) => {}
+            }
+        }
+    });
+
+    let client = NanoDocClient::new(format!("http://{addr}/nanodoc"), TEST_KEY).unwrap();
+    let progress = Arc::new(DiffProgress::default());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_progress = Arc::clone(&progress);
+    let worker_cancel = Arc::clone(&cancel);
+    let started_at = std::time::Instant::now();
+    let worker = std::thread::spawn(move || {
+        cache.compare_detailed(&client, left, "left.pdf", right, "right.pdf", "acct-upload-cancel", false, &worker_progress, Some(&worker_cancel))
+    });
+
+    started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(progress.stage(), DiffStage::Uploading);
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let result = worker.join().unwrap();
+    let Err(err) = result else {
+        panic!("expected cancelled upload to fail");
+    };
+    assert_eq!(err.kind, ParseErrorKind::Cancelled);
+    assert!(started_at.elapsed() < std::time::Duration::from_secs(2), "upload cancel waited too long: {:?}", started_at.elapsed());
+
+    closed_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+    server.join().unwrap();
+
+    if let Ok(entries) = std::fs::read_dir(dir.0.join("diff")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ext = path.extension().and_then(|s| s.to_str());
+            assert!(!matches!(ext, Some("job" | "json")), "cancelled upload left cache artifact: {}", path.display());
+        }
+    }
+}
