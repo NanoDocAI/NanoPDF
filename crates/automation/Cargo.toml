@@ -34,7 +34,7 @@ flate2.workspace = true
 nanopdf-model = { workspace = true }
 nanopdf-xfa = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9.7", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 rustix = { version = "1", features = ["fs"] }
