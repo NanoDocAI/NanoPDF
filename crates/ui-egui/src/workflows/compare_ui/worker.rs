@@ -150,7 +150,9 @@ fn friendly_diff_error(error: &nanopdf_engine::nanodoc::DiffError) -> String {
         ParseErrorKind::RateLimited | ParseErrorKind::Http(429) => tl!("Upload quota or rate limit reached; try again later.").to_owned(),
         ParseErrorKind::AuthExpired | ParseErrorKind::Http(401) => tl!("NanoDoc sign-in expired; please sign in again.").to_owned(),
         ParseErrorKind::Http(403) => tl!("Access denied; check your NanoDoc account or quota.").to_owned(),
-        ParseErrorKind::Timeout => tl!("Cloud comparison timed out; you can retry or use local fast comparison.").to_owned(),
+        ParseErrorKind::Timeout | ParseErrorKind::Http(408 | 504) => {
+            tl!("Cloud comparison timed out; you can retry or use local fast comparison.").to_owned()
+        }
         ParseErrorKind::Network => {
             tl!("Network error while communicating with NanoDoc; check your connection or switch to local comparison.").to_owned()
         }
@@ -160,6 +162,21 @@ fn friendly_diff_error(error: &nanopdf_engine::nanodoc::DiffError) -> String {
         }
         _ => tl!("Cloud comparison failed; please retry or switch to local fast comparison.").to_owned(),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_resumable_diff_error(error: &nanopdf_engine::nanodoc::DiffError) -> bool {
+    use nanodoc_client::ParseErrorKind;
+    !matches!(
+        error.kind,
+        ParseErrorKind::UploadSizeLimit
+            | ParseErrorKind::EncryptedDocument
+            | ParseErrorKind::InvalidDocument
+            | ParseErrorKind::JobFailed
+            | ParseErrorKind::ResultLimit(_)
+            | ParseErrorKind::InvalidResponse
+            | ParseErrorKind::Cancelled
+    )
 }
 
 impl NanoPdfApp {
@@ -783,14 +800,43 @@ impl NanoPdfApp {
         self.run_compare_pair_with_force(host_id, old, new, false);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn can_resume_failed_compare_for(&self, host_id: DocId, old: DocId, new: DocId) -> bool {
+        let Some(sess) = self.compare_session_for_host(host_id) else {
+            return false;
+        };
+        if !sess.error.as_ref().is_some_and(|e| e.old == old && e.new == new) {
+            return false;
+        }
+        let Some(failed) = &sess.failed_resumable else {
+            return false;
+        };
+        if failed.old != old || failed.new != new {
+            return false;
+        }
+        let (Some(old_doc), Some(new_doc)) = (self.session.get(old), self.session.get(new)) else {
+            return false;
+        };
+        if old_doc.dirty || new_doc.dirty {
+            return false;
+        }
+        failed.old_bytes.upgrade().is_some_and(|bytes| Arc::ptr_eq(&old_doc.bytes, &bytes))
+            && failed.new_bytes.upgrade().is_some_and(|bytes| Arc::ptr_eq(&new_doc.bytes, &bytes))
+    }
+
     pub(crate) fn recompare_pair_for(&mut self, host_id: DocId, old: DocId, new: DocId) {
-        self.run_compare_pair_with_force(host_id, old, new, true);
+        #[cfg(not(target_arch = "wasm32"))]
+        let resume_failed = self.can_resume_failed_compare_for(host_id, old, new);
+        #[cfg(target_arch = "wasm32")]
+        let resume_failed = false;
+        self.run_compare_pair_with_force(host_id, old, new, !resume_failed);
     }
 
     fn run_compare_pair_with_force(&mut self, host_id: DocId, old: DocId, new: DocId, force: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(sess) = self.compare_session_for_host_mut(host_id) {
             sess.error = None;
+            sess.failed_resumable = None;
         }
         if self.compare_for(host_id).is_some_and(|c| c.old != old || c.new != new) {
             self.clear_compare_results_for(host_id);
@@ -991,6 +1037,7 @@ impl NanoPdfApp {
             self.install_compare_state_for(host_id, old_id, new_id, state);
             if let Some(sess) = self.compare_session_for_host_mut(host_id) {
                 sess.error = None;
+                sess.failed_resumable = None;
                 sess.drawer_open = true;
                 sess.nanodoc_enabled = true;
             }
@@ -1174,6 +1221,10 @@ impl NanoPdfApp {
         for session in &mut self.compare_sessions {
             session.nanodoc_enabled = false;
             session.pending_login_enable = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                session.failed_resumable = None;
+            }
             if let Some(companion) = &mut session.companion {
                 companion.view.clear_nanodoc_view();
             }
@@ -1247,6 +1298,7 @@ impl NanoPdfApp {
             }
             if disable_nanodoc {
                 sess.error = None;
+                sess.failed_resumable = None;
                 sess.nanodoc_enabled = false;
             }
         }
@@ -1293,6 +1345,7 @@ impl NanoPdfApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cancel_pending_compare_for(&mut self, host_id: DocId) {
         if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+            sess.failed_resumable = None;
             if let Some(pending) = sess.pending.take() {
                 pending.cancel.store(true, Ordering::Relaxed);
             }
@@ -1394,6 +1447,7 @@ impl NanoPdfApp {
                     if let Err(msg) = self.finish_nanodoc_compare_for(host_id, pending.old_id, pending.new_id, cached) {
                         if let Some(sess) = self.compare_session_for_host_mut(host_id) {
                             sess.error = Some(CompareError { old: pending.old_id, new: pending.new_id, message: msg.clone() });
+                            sess.failed_resumable = None;
                         }
                         self.notify(msg);
                     }
@@ -1401,8 +1455,15 @@ impl NanoPdfApp {
                 Ok(Err(err)) => {
                     if err.kind != nanodoc_client::ParseErrorKind::Cancelled {
                         let msg = friendly_diff_error(&err);
+                        let resumable = is_resumable_diff_error(&err).then(|| super::ResumableCompareFailure {
+                            old: pending.old_id,
+                            new: pending.new_id,
+                            old_bytes: Arc::downgrade(&pending.old_bytes),
+                            new_bytes: Arc::downgrade(&pending.new_bytes),
+                        });
                         if let Some(sess) = self.compare_session_for_host_mut(host_id) {
                             sess.error = Some(CompareError { old: pending.old_id, new: pending.new_id, message: msg.clone() });
+                            sess.failed_resumable = resumable;
                         }
                         self.notify(msg);
                     }
@@ -1417,6 +1478,12 @@ impl NanoPdfApp {
                     let msg = tl!("Cloud comparison stopped unexpectedly.").to_owned();
                     if let Some(sess) = self.compare_session_for_host_mut(host_id) {
                         sess.error = Some(CompareError { old: pending.old_id, new: pending.new_id, message: msg.clone() });
+                        sess.failed_resumable = Some(super::ResumableCompareFailure {
+                            old: pending.old_id,
+                            new: pending.new_id,
+                            old_bytes: Arc::downgrade(&pending.old_bytes),
+                            new_bytes: Arc::downgrade(&pending.new_bytes),
+                        });
                     }
                     self.notify(msg);
                 }
@@ -1586,5 +1653,89 @@ mod tests {
         assert!(h.state().pending_compare_open.is_none());
 
         let _ = std::fs::remove_file(&disk_old);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn friendly_diff_error_treats_gateway_and_request_timeouts_as_timeout() {
+        use nanodoc_client::{DiffError, DiffStage, ParseErrorKind};
+        for kind in [ParseErrorKind::Timeout, ParseErrorKind::Http(504), ParseErrorKind::Http(408)] {
+            let err = DiffError { stage: DiffStage::Diffing, kind, message: "timeout".into() };
+            let msg = friendly_diff_error(&err);
+            assert!(msg.contains("timed out") || msg.contains("超时"), "unexpected message for timeout error: {msg}");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn recompare_resumes_only_after_resumable_failure_on_unmodified_docs() {
+        use nanodoc_client::{DiffError, DiffStage, ParseErrorKind};
+
+        let s = nanopdf_engine::Session::new();
+        let v1 = s.create_from_text("t", "Clause one").unwrap().to_vec();
+        let v2 = s.create_from_text("t", "Clause two").unwrap().to_vec();
+
+        let mut app = NanoPdfApp::new();
+        app.set_nanodoc_settings(nanopdf_engine::nanodoc::NanoDocSettings {
+            base_url: "https://example.test/nanodoc".into(),
+            access_token: "oat_synthetic".into(),
+        });
+        app.compare_draft.nanodoc_enabled = true;
+        app.open_bytes("v1.pdf", None, v1).unwrap();
+        app.open_bytes("v2.pdf", None, v2).unwrap();
+        let old_id = app.views[0].id;
+        let new_id = app.views[1].id;
+        let ctx = egui::Context::default();
+
+        // 1. Timeout failure on unmodified docs: Recompare resumes (force == false).
+        app.run_compare_pair_for(new_id, old_id, new_id);
+        let (tx, rx) = mpsc::channel();
+        app.compare_session_for_host_mut(new_id).unwrap().pending.as_mut().unwrap().receiver = rx;
+        tx.send(Err(DiffError { stage: DiffStage::Diffing, kind: ParseErrorKind::Timeout, message: "timed out".into() })).unwrap();
+        app.poll_pending_compare(&ctx);
+        assert!(app.compare_session_for_host(new_id).unwrap().failed_resumable.is_some());
+
+        app.recompare_pair_for(new_id, old_id, new_id);
+        let resumed = app.compare_session_for_host_mut(new_id).unwrap().pending.take().expect("recompare after timeout starts job");
+        assert!(!resumed.force, "recompare after timeout on unmodified docs must resume existing job");
+        resumed.cancel.store(true, Ordering::Relaxed);
+
+        // 2. Non-resumable failure (JobFailed): Recompare must force fresh upload (force == true).
+        app.run_compare_pair_for(new_id, old_id, new_id);
+        let (tx, rx) = mpsc::channel();
+        app.compare_session_for_host_mut(new_id).unwrap().pending.as_mut().unwrap().receiver = rx;
+        tx.send(Err(DiffError { stage: DiffStage::Diffing, kind: ParseErrorKind::JobFailed, message: "failed".into() })).unwrap();
+        app.poll_pending_compare(&ctx);
+        assert!(app.compare_session_for_host(new_id).unwrap().failed_resumable.is_none());
+
+        app.recompare_pair_for(new_id, old_id, new_id);
+        let forced = app.compare_session_for_host_mut(new_id).unwrap().pending.take().expect("recompare after JobFailed starts job");
+        assert!(forced.force, "recompare after terminal JobFailed must upload fresh");
+        forced.cancel.store(true, Ordering::Relaxed);
+
+        // 3. Timeout followed by modifying & saving one doc: Recompare must force fresh upload (force == true).
+        app.run_compare_pair_for(new_id, old_id, new_id);
+        let (tx, rx) = mpsc::channel();
+        app.compare_session_for_host_mut(new_id).unwrap().pending.as_mut().unwrap().receiver = rx;
+        tx.send(Err(DiffError { stage: DiffStage::Diffing, kind: ParseErrorKind::Http(504), message: "gateway timeout".into() })).unwrap();
+        app.poll_pending_compare(&ctx);
+        assert!(app.compare_session_for_host(new_id).unwrap().failed_resumable.is_some());
+
+        app.session
+            .apply(
+                new_id,
+                nanopdf_engine::Edit::AddText {
+                    page: 0,
+                    text: nanopdf_engine::AddedText { text: "Edited".into(), rect: [20.0, 20.0, 80.0, 34.0], size: 10.0, ..Default::default() },
+                },
+            )
+            .unwrap();
+        let saved = app.session.save_bytes(new_id).unwrap();
+        app.session.mark_saved(new_id, saved, None).unwrap();
+
+        app.recompare_pair_for(new_id, old_id, new_id);
+        let modified = app.compare_session_for_host_mut(new_id).unwrap().pending.take().expect("recompare after edit starts job");
+        assert!(modified.force, "recompare after modifying and saving doc must upload fresh");
+        modified.cancel.store(true, Ordering::Relaxed);
     }
 }

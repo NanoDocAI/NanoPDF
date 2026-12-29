@@ -244,3 +244,61 @@ fn cancelling_during_diff_upload_aborts_http_request_and_skips_receipt() {
         }
     }
 }
+
+#[test]
+fn poll_and_download_recover_from_transient_gateway_errors_without_reuploading() {
+    let dir = TempDir::new();
+    let cache = DiffCache::persistent(dir.0.join("diff"));
+    let left = Arc::new(b"%PDF-1.7\nleft-retry\n%%EOF".to_vec());
+    let right = Arc::new(b"%PDF-1.7\nright-retry\n%%EOF".to_vec());
+    let server = Server::new(vec![
+        json(serde_json::json!({"job_id": 61, "status": "parsing"})),
+        response("504 Gateway Timeout", "", b""),
+        response("502 Bad Gateway", "", b""),
+        json(serde_json::json!({"job_id": 61, "status": "completed"})),
+        response("503 Service Unavailable", "", b""),
+        json(diff_payload()),
+    ]);
+    let progress = DiffProgress::default();
+    let result = cache.compare_detailed(&server.client(), left, "left.pdf", right, "right.pdf", "acct-retry", false, &progress, None).unwrap();
+    assert_eq!(result.source, "uploaded");
+    assert_eq!(result.data.diffs.len(), 1);
+    let requests: Vec<_> = server.requests.try_iter().collect();
+    assert_eq!(requests.iter().filter(|r| r.starts_with(b"POST ")).count(), 1);
+}
+
+#[test]
+fn force_recompare_always_uploads_new_job_while_non_force_resumes_receipt() {
+    let dir = TempDir::new();
+    let cache = DiffCache::persistent(dir.0.join("diff"));
+    let left = Arc::new(b"%PDF-1.7\nleft-recompare\n%%EOF".to_vec());
+    let right = Arc::new(b"%PDF-1.7\nright-recompare\n%%EOF".to_vec());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let server = Server::new(vec![
+        json(serde_json::json!({"job_id": 62, "status": "parsing"})),
+        json(serde_json::json!({"job_id": 63, "status": "completed"})),
+        json(diff_payload()),
+    ]);
+    let client = server.client();
+    let progress = DiffProgress::default();
+    let cancel_thread = {
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
+    };
+    let err = cache
+        .compare_detailed(&client, left.clone(), "left.pdf", right.clone(), "right.pdf", "acct-recompare", false, &progress, Some(&cancel))
+        .err()
+        .unwrap();
+    cancel_thread.join().unwrap();
+    assert_eq!(err.kind, ParseErrorKind::Cancelled);
+
+    // Explicit `force = true` (normal Recompare after cancel/eviction) discards the receipt and uploads fresh.
+    let refreshed = cache.compare_detailed(&client, left, "left.pdf", right, "right.pdf", "acct-recompare", true, &progress, None).unwrap();
+    assert_eq!(refreshed.source, "uploaded");
+
+    let requests: Vec<_> = server.requests.try_iter().collect();
+    assert_eq!(requests.iter().filter(|r| r.starts_with(b"POST ")).count(), 2);
+}

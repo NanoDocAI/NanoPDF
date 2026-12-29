@@ -76,6 +76,16 @@ pub(crate) struct CompareWorkspace {
 /// Stored `(old, new)` pre-compare `(Fit, zoom)` pairs while a comparison is transitioning.
 pub(crate) type PreCompareZoom = (Option<(crate::canvas::Fit, f32)>, Option<(crate::canvas::Fit, f32)>);
 
+/// Snapshot of a failed/timed-out cloud comparison whose unmodified pair can still resume its `.job` receipt.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub(crate) struct ResumableCompareFailure {
+    pub(crate) old: DocId,
+    pub(crate) new: DocId,
+    pub(crate) old_bytes: std::sync::Weak<Vec<u8>>,
+    pub(crate) new_bytes: std::sync::Weak<Vec<u8>>,
+}
+
 /// One active, pending, or failed comparison session anchored to a host tab (`host_id`).
 pub struct CompareSession {
     pub host_id: DocId,
@@ -91,6 +101,8 @@ pub struct CompareSession {
     pub pending_local: Option<PendingLocalCompare>,
     #[cfg(not(target_arch = "wasm32"))]
     pub error: Option<CompareError>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) failed_resumable: Option<ResumableCompareFailure>,
     pub pre_compare_zoom: Option<PreCompareZoom>,
     pub drawer_open: bool,
     pub nanodoc_enabled: bool,
@@ -113,6 +125,8 @@ impl CompareSession {
             pending_local: None,
             #[cfg(not(target_arch = "wasm32"))]
             error: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            failed_resumable: None,
             pre_compare_zoom: None,
             drawer_open: true,
             nanodoc_enabled: false,

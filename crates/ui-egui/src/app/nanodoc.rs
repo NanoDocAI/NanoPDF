@@ -338,6 +338,7 @@ impl NanoPdfApp {
         match actual_target {
             ClearCacheTarget::Compare { host_id } => {
                 if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+                    sess.failed_resumable = None;
                     for pending in sess.detached_pending.drain(..) {
                         pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -348,6 +349,7 @@ impl NanoPdfApp {
             }
             ClearCacheTarget::All => {
                 for sess in &mut self.compare_sessions {
+                    sess.failed_resumable = None;
                     for pending in sess.detached_pending.drain(..) {
                         pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
