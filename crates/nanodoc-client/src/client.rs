@@ -174,7 +174,7 @@ impl std::error::Error for ParseError {}
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        Self::Request(error.without_url())
+        if error.is_timeout() { Self::Timeout } else { Self::Request(error.without_url()) }
     }
 }
 

@@ -274,8 +274,14 @@ impl NanoPdfApp {
         let mut sign_in = false;
         let mut sign_out = false;
         let mut clear_cache = false;
+        let mut retry = false;
         let mut reparse = false;
         let mut recompare = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let can_retry =
+            self.active_ids().is_some_and(|(_, id)| self.nanodoc_failure(id).is_some_and(crate::app::nanodoc::NanoDocFailureKind::can_retry));
+        #[cfg(target_arch = "wasm32")]
+        let can_retry = false;
         response.context_menu(|ui| {
             if let Some(name) = self.nanodoc_account_ui.account.as_ref().and_then(NanoDocAccountSession::display_name) {
                 let label = match name {
@@ -289,6 +295,10 @@ impl NanoPdfApp {
             if self.nanodoc_account_ui.signed_in() {
                 match mode {
                     NanoDocContextMenu::PageEnhancement => {
+                        if can_retry && ui.button(tl!("Retry")).clicked() {
+                            retry = true;
+                            ui.close();
+                        }
                         if ui.add_enabled(self.active_ids().is_some(), egui::Button::new(tl!("Reparse current file (creates a new task)"))).clicked()
                         {
                             reparse = true;
@@ -347,6 +357,9 @@ impl NanoPdfApp {
                 }),
             };
             self.clear_nanodoc_cache_for(target);
+        }
+        if retry && let Err(error) = self.retry_nanodoc_current_file() {
+            self.notify(error);
         }
         if reparse && let Err(error) = self.reparse_nanodoc_current_file() {
             self.notify(error);
