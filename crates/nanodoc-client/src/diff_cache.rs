@@ -130,6 +130,9 @@ impl DiffCache {
         };
         let mut entry = slot.lock().map_err(|_| DiffError::cache("NanoDoc diff cached task is unavailable"))?;
         let file_lock = self.lock(&key).map_err(DiffError::cache)?;
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(DiffError::from_client(DiffStage::Preparing, &crate::Error::Cancelled, crate::Error::Cancelled.to_string()));
+        }
         entry.used = chrono::Utc::now().timestamp_millis();
         let mut warning = None;
 
@@ -188,10 +191,16 @@ impl DiffCache {
         let (download, source): (DiffDownload, &'static str) = if let Some(download) = resumed {
             (download, "resumed")
         } else {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(DiffError::from_client(DiffStage::Preparing, &crate::Error::Cancelled, crate::Error::Cancelled.to_string()));
+            }
             self.check_receipt_limit().map_err(DiffError::cache)?;
             let job = client
                 .submit_diff_blocking(left_bytes, left_name, right_bytes, right_name, progress, cancel)
                 .map_err(|error| DiffError::from_client(progress.stage(), &error, error.to_string()))?;
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(DiffError::from_client(DiffStage::Uploading, &crate::Error::Cancelled, crate::Error::Cancelled.to_string()));
+            }
             progress.set(DiffStage::Parsing);
             entry.job_id = Some(job.job_id.clone());
             let receipt = DiffReceipt { key: key.clone(), job_id: job.job_id.clone() };

@@ -640,6 +640,7 @@ pub(crate) fn status_banner(app: &mut NanoPdfApp, view_idx: usize, ui: &mut egui
                     app.clear_compare_session(active_id);
                 } else if let Some(sess) = app.compare_session_for_host_mut(active_id) {
                     sess.error = None;
+                    sess.failed_resumable = None;
                 }
             }
         }

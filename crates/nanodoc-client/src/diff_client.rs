@@ -147,6 +147,18 @@ fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Abort pending HTTP promptly (including mid-upload `send().await`) when `cancel` is set.
+async fn cancellable<T>(cancel: Option<&AtomicBool>, future: impl std::future::Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    let mut future = std::pin::pin!(future);
+    loop {
+        check_cancelled(cancel)?;
+        if let Ok(result) = tokio::time::timeout(Duration::from_millis(50), &mut future).await {
+            check_cancelled(cancel)?;
+            return result;
+        }
+    }
+}
+
 fn classify_failed_diff(status: &DiffJobStatus) -> Error {
     let codes = [
         status.error_code.as_deref(),
@@ -177,7 +189,50 @@ async fn sleep_with_cancel(duration: Duration, cancel: Option<&AtomicBool>) -> R
     }
 }
 
+const MAX_POLL_TRANSIENT_RETRIES: usize = 5;
+const MAX_DOWNLOAD_TRANSIENT_RETRIES: usize = 3;
+
+fn is_transient_diff_error(error: &Error) -> bool {
+    match error {
+        Error::Request(_) | Error::Timeout => true,
+        Error::Http(status) => status.is_server_error() || matches!(*status, StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS),
+        _ => false,
+    }
+}
+
+fn transient_retry_delay(attempt: usize) -> Duration {
+    Duration::from_secs(1u64.checked_shl(attempt.min(4) as u32).unwrap_or(16).min(10))
+}
+
 impl NanoDocClient {
+    async fn poll_diff_resilient(&self, job_id: &str, cancel: Option<&AtomicBool>) -> Result<DiffJobStatus, Error> {
+        let mut attempt = 0usize;
+        loop {
+            match cancellable(cancel, self.poll_diff(job_id, 1)).await {
+                Ok(status) => return Ok(status),
+                Err(error) if is_transient_diff_error(&error) && attempt < MAX_POLL_TRANSIENT_RETRIES => {
+                    sleep_with_cancel(transient_retry_delay(attempt), cancel).await?;
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn download_diff_result_resilient(&self, job_id: &str, cancel: Option<&AtomicBool>) -> Result<NanoDocDiffData, Error> {
+        let mut attempt = 0usize;
+        loop {
+            match cancellable(cancel, self.download_diff_result(job_id)).await {
+                Ok(data) => return Ok(data),
+                Err(error) if is_transient_diff_error(&error) && attempt < MAX_DOWNLOAD_TRANSIENT_RETRIES => {
+                    sleep_with_cancel(transient_retry_delay(attempt), cancel).await?;
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     pub(crate) async fn submit_diff_with_progress(
         &self,
         left_bytes: Arc<Vec<u8>>,
@@ -198,29 +253,33 @@ impl NanoDocClient {
         let right_len = right_bytes.len() as u64;
         let timeout = UPLOAD_TIMEOUT.saturating_mul(2);
 
-        let mut upload = None;
-        for attempt in 0..2 {
-            check_cancelled(cancel)?;
-            let left_body = reqwest::Body::from(bytes::Bytes::from_owner(Snapshot(left_bytes.clone())));
-            let right_body = reqwest::Body::from(bytes::Bytes::from_owner(Snapshot(right_bytes.clone())));
-            let left_part = multipart::Part::stream_with_length(left_body, left_len).file_name(left_clean.to_owned()).mime_str("application/pdf")?;
-            let right_part =
-                multipart::Part::stream_with_length(right_body, right_len).file_name(right_clean.to_owned()).mime_str("application/pdf")?;
-            let form = multipart::Form::new().part("left", left_part).part("right", right_part);
-            let request = self.authorized(self.http().post(self.endpoint("web/diff")?)).await?;
-            let response = request.timeout(timeout).multipart(form).send().await?;
-            if response.status() == StatusCode::UNAUTHORIZED
-                && attempt == 0
-                && let Some(auth) = self.auth()
-            {
-                auth.refresh(true).await?;
-                continue;
+        cancellable(cancel, async {
+            let mut upload = None;
+            for attempt in 0..2 {
+                check_cancelled(cancel)?;
+                let left_body = reqwest::Body::from(bytes::Bytes::from_owner(Snapshot(left_bytes.clone())));
+                let right_body = reqwest::Body::from(bytes::Bytes::from_owner(Snapshot(right_bytes.clone())));
+                let left_part =
+                    multipart::Part::stream_with_length(left_body, left_len).file_name(left_clean.to_owned()).mime_str("application/pdf")?;
+                let right_part =
+                    multipart::Part::stream_with_length(right_body, right_len).file_name(right_clean.to_owned()).mime_str("application/pdf")?;
+                let form = multipart::Form::new().part("left", left_part).part("right", right_part);
+                let request = self.authorized(self.http().post(self.endpoint("web/diff")?)).await?;
+                let response = request.timeout(timeout).multipart(form).send().await?;
+                if response.status() == StatusCode::UNAUTHORIZED
+                    && attempt == 0
+                    && let Some(auth) = self.auth()
+                {
+                    auth.refresh(true).await?;
+                    continue;
+                }
+                upload = Some(response);
+                break;
             }
-            upload = Some(response);
-            break;
-        }
-        let upload = upload.ok_or(Error::Http(StatusCode::UNAUTHORIZED))?;
-        read_upload_json(upload).await
+            let upload = upload.ok_or(Error::Http(StatusCode::UNAUTHORIZED))?;
+            read_upload_json(upload).await
+        })
+        .await
     }
 
     /// Poll a comparison job status once (`GET /web/diff/{job_id}?wait_seconds=...`).
@@ -295,13 +354,13 @@ impl NanoDocClient {
                 _ => return Err(Error::Protocol("unrecognized diff job status")),
             }
             sleep_with_cancel(Duration::from_secs(1), cancel).await?;
-            let polled = self.poll_diff(job_id, 1).await?;
+            let polled = self.poll_diff_resilient(job_id, cancel).await?;
             status_text = polled.status.clone();
             failed_detail = Some(polled);
         }
         check_cancelled(cancel)?;
         progress.set(DiffStage::Downloading);
-        let data = self.download_diff_result(job_id).await?;
+        let data = self.download_diff_result_resilient(job_id, cancel).await?;
         let left_job = failed_detail
             .as_ref()
             .and_then(|s| s.left.as_ref().and_then(|side| side.job_id.as_deref()).or(s.left_job_id.as_deref()))
@@ -311,11 +370,11 @@ impl NanoDocClient {
             .and_then(|s| s.right.as_ref().and_then(|side| side.job_id.as_deref()).or(s.right_job_id.as_deref()))
             .or(initial_right_job_id);
         let left_rotations = match left_job {
-            Some(id) => self.download_parse_preview_rotations(id).await,
+            Some(id) => cancellable(cancel, async { Ok(self.download_parse_preview_rotations(id).await) }).await?,
             None => std::collections::BTreeMap::new(),
         };
         let right_rotations = match right_job {
-            Some(id) => self.download_parse_preview_rotations(id).await,
+            Some(id) => cancellable(cancel, async { Ok(self.download_parse_preview_rotations(id).await) }).await?,
             None => std::collections::BTreeMap::new(),
         };
         Ok(DiffDownload { data, left_rotations, right_rotations })
@@ -329,7 +388,7 @@ impl NanoDocClient {
         check_cancelled(cancel)?;
         progress.set(DiffStage::Parsing);
         tokio::time::timeout(JOB_TIMEOUT, async {
-            let status = self.poll_diff(job_id, 1).await?;
+            let status = self.poll_diff_resilient(job_id, cancel).await?;
             let left_job = status.left.as_ref().and_then(|s| s.job_id.as_deref()).or(status.left_job_id.as_deref());
             let right_job = status.right.as_ref().and_then(|s| s.job_id.as_deref()).or(status.right_job_id.as_deref());
             self.finish_diff_job_with_sides(job_id, &status.status, left_job, right_job, progress, cancel).await

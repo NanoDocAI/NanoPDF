@@ -409,3 +409,33 @@ fn obsolete_character_cache_and_task_receipts_are_deleted_without_reading_or_res
     assert!(upload.contains("; name=\"file\""));
     assert!(directory.file("json").file_stem().unwrap().to_string_lossy().starts_with("blocks-v1-"));
 }
+
+#[test]
+fn retry_after_504_resumes_without_reuploading_while_force_creates_new_upload() {
+    let directory = Directory::new();
+    let server = Server::new(vec![
+        json(serde_json::json!({"job_id": 77, "status": "queued"})),
+        response("504 Gateway Timeout", "", b""),
+        json(serde_json::json!({"job_id": 77, "status": "completed"})),
+        result(),
+        json(serde_json::json!({"job_id": 78, "status": "completed"})),
+        result(),
+    ]);
+    let client = server.client();
+    let cache = directory.cache();
+    assert!(cache.parse(&client, snapshot(), "resume.pdf", "account", false).is_err());
+    assert!(directory.file("job").exists());
+    assert_eq!(cache.status().unwrap()["results"], 0);
+
+    // Non-forced retry (`force = false`) resumes job 77 without re-uploading.
+    let resumed = cache.parse(&client, snapshot(), "resume.pdf", "account", false).unwrap();
+    assert_eq!(resumed.source, "resumed");
+    assert!(directory.file("json").exists());
+
+    // Forced reparse (`force = true`) always starts a fresh upload.
+    let refreshed = cache.parse(&client, snapshot(), "resume.pdf", "account", true).unwrap();
+    assert_eq!(refreshed.source, "uploaded");
+
+    let requests: Vec<_> = server.requests.try_iter().collect();
+    assert_eq!(uploads(&requests), 2);
+}

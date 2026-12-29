@@ -79,9 +79,9 @@ impl NanoDocFailureKind {
             ParseErrorKind::Http(403) => Self::AccessDenied,
             ParseErrorKind::Http(401) | ParseErrorKind::AuthExpired => Self::AuthExpired,
             ParseErrorKind::Http(400) if remote_stage == NanoDocFailureStage::Uploading => Self::InvalidDocument,
+            ParseErrorKind::Http(408 | 504) | ParseErrorKind::Timeout => Self::Timeout,
             ParseErrorKind::Http(code) => Self::Http(remote_stage, code),
             ParseErrorKind::Network => Self::Network(remote_stage),
-            ParseErrorKind::Timeout => Self::Timeout,
             ParseErrorKind::JobFailed => Self::Stage(NanoDocFailureStage::Parsing),
             ParseErrorKind::InvalidResponse => match stage {
                 NanoDocFailureStage::Downloading => Self::UnusableResult(None),
@@ -104,7 +104,7 @@ impl NanoDocFailureKind {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn can_retry(&self) -> bool {
+    pub(crate) fn can_retry(&self) -> bool {
         !matches!(
             self,
             Self::UnsupportedDocument
@@ -261,7 +261,7 @@ impl NanoPdfApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reparse_nanodoc_current_file(&mut self) -> Result<(), String> {
+    fn run_nanodoc_current_file(&mut self, force: bool) -> Result<(), String> {
         let (index, id) = self.active_ids().ok_or_else(|| tl!("Open a PDF first.").to_owned())?;
         let signed_in = self.nanodoc_account_ui.signed_in();
         if !self.nanodoc_settings.is_enabled() && !signed_in {
@@ -277,8 +277,22 @@ impl NanoPdfApp {
         if let Some(view) = self.views.get_mut(index) {
             view.nanodoc_enabled = true;
         }
-        self.start_nanodoc_parse_cached(id, true);
+        self.start_nanodoc_parse_cached(id, force);
         Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reparse_nanodoc_current_file(&mut self) -> Result<(), String> {
+        let id = self.active_ids().map(|(_, id)| id);
+        let resume_failed = id.is_some_and(|id| {
+            self.nanodoc_failure(id).is_some_and(NanoDocFailureKind::can_retry) && self.session.get(id).is_some_and(|source| !source.dirty)
+        });
+        self.run_nanodoc_current_file(!resume_failed)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn retry_nanodoc_current_file(&mut self) -> Result<(), String> {
+        self.run_nanodoc_current_file(false)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -324,6 +338,7 @@ impl NanoPdfApp {
         match actual_target {
             ClearCacheTarget::Compare { host_id } => {
                 if let Some(sess) = self.compare_session_for_host_mut(host_id) {
+                    sess.failed_resumable = None;
                     for pending in sess.detached_pending.drain(..) {
                         pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -334,6 +349,7 @@ impl NanoPdfApp {
             }
             ClearCacheTarget::All => {
                 for sess in &mut self.compare_sessions {
+                    sess.failed_resumable = None;
                     for pending in sess.detached_pending.drain(..) {
                         pending.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }

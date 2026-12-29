@@ -24,4 +24,4 @@ getrandom = "0.4"
 sha2 = "0.11"
 chrono = { workspace = true, features = ["clock"] }
 tokio = { version = "1", features = ["time", "rt", "sync"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9.7", default-features = false, features = ["deflate"] }

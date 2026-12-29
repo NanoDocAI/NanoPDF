@@ -72,3 +72,12 @@ fn archive_rejects_a_mismatched_directory_count_and_truncated_headers() {
         assert!(NanoDocClient::read_archive(&original[..length]).is_err());
     }
 }
+
+#[test]
+fn archive_accepts_multibyte_entry_names_at_windows_prefix_boundary() {
+    // Regression test for zip 9.1.x Windows reserved-name validation slicing at byte 3 inside '环'.
+    let bytes = archive(&[("21环球01-5-6/result.json", "{\"items\":[]}"), ("21环球01-5-6.md", "正文")]);
+    let result = NanoDocClient::read_archive(&bytes).unwrap();
+    assert_eq!(result.markdown, "正文");
+    assert_eq!(result.result_json, Some(serde_json::json!({"items":[]})));
+}

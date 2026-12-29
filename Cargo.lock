@@ -1090,6 +1090,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3616,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "nanodoc-client"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3633,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chrono",
  "eframe",
@@ -3657,7 +3666,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-a11y"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-content",
  "nanopdf-cos",
@@ -3669,7 +3678,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-annot"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hayro-syntax",
  "nanopdf-cos",
@@ -3680,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-audit"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-content",
  "nanopdf-cos",
@@ -3691,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-automation"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -3716,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.23.1",
  "nanopdf-audit",
@@ -3734,11 +3743,11 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-compare"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "nanopdf-content"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hayro-syntax",
  "nanopdf-cos",
@@ -3746,7 +3755,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-cos"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chrono",
  "hayro-syntax",
@@ -3761,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-create"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "encoding_rs",
  "hayro-ccitt",
@@ -3780,7 +3789,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-crypt"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "aes",
  "md-5",
@@ -3792,7 +3801,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-edit"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hayro-syntax",
  "kurbo 0.13.1",
@@ -3810,7 +3819,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-engine"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "chrono",
  "craft-docpath",
@@ -3858,14 +3867,14 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-export"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "nanopdf-filters"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "fax",
  "flate2",
@@ -3878,7 +3887,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-fonts"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "harfrust",
  "nanopdf-cos",
@@ -3888,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-forms"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hayro-syntax",
  "nanopdf-content",
@@ -3901,11 +3910,11 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-geom"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "nanopdf-js"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "boa_engine",
  "chrono",
@@ -3913,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-measure"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-annot",
  "nanopdf-content",
@@ -3926,14 +3935,14 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-model"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-cos",
 ]
 
 [[package]]
 name = "nanopdf-ocr"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-fonts",
  "ocrs",
@@ -3944,7 +3953,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-optimize"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "image",
  "nanopdf-annot",
@@ -3960,11 +3969,11 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-oracle"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "nanopdf-organize"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hayro-syntax",
  "nanopdf-content",
@@ -3975,7 +3984,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-platform"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-channel",
  "futures-lite",
@@ -3985,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-preflight"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "flate2",
  "nanopdf-content",
@@ -3996,7 +4005,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-print"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "craft-print",
  "nanopdf-content",
@@ -4008,7 +4017,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-redact"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-annot",
  "nanopdf-content",
@@ -4025,7 +4034,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-render"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bytemuck",
  "flate2",
@@ -4044,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-sign"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -4080,11 +4089,11 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-testkit"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "nanopdf-ui-egui"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -4145,7 +4154,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-web"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "eframe",
  "egui",
@@ -4157,7 +4166,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-xfa"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -4171,7 +4180,7 @@ dependencies = [
 
 [[package]]
 name = "nanopdf-xfdf"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "nanopdf-annot",
  "nanopdf-cos",
@@ -6853,7 +6862,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -8496,9 +8505,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -8555,9 +8564,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -8700,18 +8709,21 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.1.3"
+version = "9.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1156b39d142a34b999c2310a50455e0cb3760bf7efad0122f796d813bee26ccb"
+checksum = "08687262e7c0f1284b259686f322805a8adaa8ef4d7210e76448950b3f083bf7"
 dependencies = [
+ "constant_time_eq",
  "crc32fast",
  "flate2",
  "getrandom 0.4.3",
  "indexmap",
+ "libc",
  "memchr",
  "nix",
  "typed-path",
  "windows-sys 0.61.2",
+ "zeroize",
  "zopfli",
 ]
 

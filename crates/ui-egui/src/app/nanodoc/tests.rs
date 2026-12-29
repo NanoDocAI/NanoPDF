@@ -1492,3 +1492,117 @@ fn session_memory_limit_records_failure_without_retry_loop() {
 
     crate::i18n::set_current(previous);
 }
+
+#[test]
+fn reparse_resumes_only_after_failure_on_unmodified_file_and_uploads_normally_or_after_edit() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("result.json", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(result().result_json.unwrap().to_string().as_bytes()).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let responses = vec![
+        ("200 OK", br#"{"job_id":71,"status":"queued"}"#.to_vec()),
+        ("504 Gateway Timeout", Vec::new()),
+        ("200 OK", br#"{"job_id":71,"status":"completed"}"#.to_vec()),
+        ("200 OK", archive.clone()),
+        ("200 OK", br#"{"job_id":72,"status":"completed"}"#.to_vec()),
+        ("200 OK", archive.clone()),
+        ("200 OK", br#"{"job_id":73,"status":"queued"}"#.to_vec()),
+        ("504 Gateway Timeout", Vec::new()),
+        ("200 OK", br#"{"job_id":74,"status":"completed"}"#.to_vec()),
+        ("200 OK", archive),
+    ];
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for (status, body) in responses {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut request = Vec::new();
+            loop {
+                let mut buf = [0; 8192];
+                let read = socket.read(&mut buf).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..read]);
+                if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                    let length = headers.lines().find_map(|line| line.strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            requests.push(request);
+            write!(socket, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            socket.write_all(&body).unwrap();
+        }
+        requests
+    });
+
+    let directory = std::env::temp_dir().join(format!("nanopdf-reparse-boundary-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let mut app = NanoPdfApp::new();
+    app.system_clipboard = false;
+    app.set_nanodoc_cache_directory(directory.clone());
+    app.set_nanodoc_settings(NanoDocSettings { base_url: format!("http://{address}"), access_token: "oat_ui-reparse-boundary".into() });
+    let bytes = app.session.create_blank(200.0, 200.0, 1).unwrap().as_ref().clone();
+    app.open_bytes("boundary.pdf", Some("/synthetic/boundary.pdf".into()), bytes).unwrap();
+    let id = app.views[0].id;
+    let ctx = egui::Context::default();
+    let wait = |app: &mut NanoPdfApp| {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !app.pending_nanodoc.is_empty() && Instant::now() < deadline {
+            app.poll_pending_nanodoc(&ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.pending_nanodoc.is_empty());
+    };
+
+    // 1. Initial attempt fails with 504 -> failure recorded as Timeout.
+    wait(&mut app);
+    assert_eq!(app.nanodoc_failure(id), Some(&NanoDocFailureKind::Timeout));
+
+    // 2. Reparse after timeout on unmodified file resumes job 71 without uploading.
+    app.reparse_nanodoc_current_file().unwrap();
+    wait(&mut app);
+    assert_eq!(app.nanodoc_cache_sources.get(&id), Some(&"resumed"));
+    assert!(app.nanodoc_failure(id).is_none());
+
+    // 3. Normal reparse (no prior failure) uploads a fresh job 72.
+    app.reparse_nanodoc_current_file().unwrap();
+    wait(&mut app);
+    assert_eq!(app.nanodoc_cache_sources.get(&id), Some(&"uploaded"));
+
+    // 4. After a failure, modifying & saving the file forces uploading job 74 instead of resuming job 73.
+    app.reparse_nanodoc_current_file().unwrap();
+    wait(&mut app);
+    assert_eq!(app.nanodoc_failure(id), Some(&NanoDocFailureKind::Timeout));
+
+    app.session
+        .apply(
+            id,
+            nanopdf_engine::Edit::AddText {
+                page: 0,
+                text: nanopdf_engine::AddedText { text: "Edited".into(), rect: [20.0, 20.0, 80.0, 34.0], size: 10.0, ..Default::default() },
+            },
+        )
+        .unwrap();
+    let saved = app.session.save_bytes(id).unwrap();
+    app.session.mark_saved(id, saved, None).unwrap();
+    assert!(app.nanodoc_failure(id).is_none());
+
+    app.reparse_nanodoc_current_file().unwrap();
+    wait(&mut app);
+    assert_eq!(app.nanodoc_cache_sources.get(&id), Some(&"uploaded"));
+
+    let requests = server.join().unwrap();
+    assert_eq!(requests.iter().filter(|request| request.starts_with(b"POST ")).count(), 4);
+    std::fs::remove_dir_all(directory).unwrap();
+}
